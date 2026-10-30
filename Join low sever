@@ -1,0 +1,83 @@
+-- TSB Auto Rejoin Low-Player Server
+local TeleportService = game:GetService("TeleportService")
+local HttpService = game:GetService("HttpService")
+local Players = game:GetService("Players")
+local CoreGui = game:GetService("CoreGui")
+local LocalPlayer = Players.LocalPlayer
+
+-- 1. TẠO TIA/GIAO DIỆN NÚT BẤM (GUI)
+local guiName = "RejoinLowServerGui"
+if CoreGui:FindFirstChild(guiName) then CoreGui[guiName]:Destroy() end
+if LocalPlayer.PlayerGui:FindFirstChild(guiName) then LocalPlayer.PlayerGui[guiName]:Destroy() end
+
+local ScreenGui = Instance.new("ScreenGui")
+ScreenGui.Name = guiName
+ScreenGui.ResetOnSpawn = false
+ScreenGui.Parent = CoreGui or LocalPlayer:WaitForChild("PlayerGui")
+
+local RejoinBtn = Instance.new("TextButton")
+RejoinBtn.Name = "RejoinBtn"
+RejoinBtn.Parent = ScreenGui
+RejoinBtn.BackgroundColor3 = Color3.fromRGB(30, 144, 255)
+RejoinBtn.BackgroundTransparency = 0.2
+RejoinBtn.Position = UDim2.new(0.02, 0, 0.30, 0)
+RejoinBtn.Size = UDim2.new(0, 100, 0, 32)
+RejoinBtn.Font = Enum.Font.SourceSansBold
+RejoinBtn.Text = "Rejoin (1 Người)"
+RejoinBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+RejoinBtn.TextSize = 13.00
+RejoinBtn.Active = true
+RejoinBtn.Draggable = true
+
+local UICorner = Instance.new("UICorner")
+UICorner.CornerRadius = UDim.new(0, 6)
+UICorner.Parent = RejoinBtn
+
+local UIStroke = Instance.new("UIStroke")
+UIStroke.Thickness = 1.2
+UIStroke.Color = Color3.fromRGB(255, 255, 255)
+UIStroke.Transparency = 0.5
+UIStroke.Parent = RejoinBtn
+
+-- 2. HÀM TÌM VÀ ĐỔI SERVER ÍT NGƯỜI
+local function joinLowestPlayerServer()
+    RejoinBtn.Text = "Đang tìm..."
+    RejoinBtn.BackgroundColor3 = Color3.fromRGB(255, 165, 0)
+
+    local placeId = game.PlaceId
+    local currentJobId = game.JobId
+    local foundServer = nil
+
+    -- Lấy danh sách server từ Roblox API
+    local success, result = pcall(function()
+        local url = "https://games.roblox.com/v1/games/" .. placeId .. "/servers/0?sortOrder=Asc&limit=100"
+        return HttpService:JSONDecode(game:HttpGet(url))
+    end)
+
+    if success and result and result.data then
+        -- Lọc danh sách lấy server có người chơi ít nhất (ưu tiên 1 người) và khác server hiện tại
+        for _, server in ipairs(result.data) do
+            if server.playing and server.playing >= 1 and server.playing < server.maxPlayers and server.id ~= currentJobId then
+                foundServer = server.id
+                break -- Đã lấy server có số người ít nhất ở đầu danh sách (nhờ sortOrder=Asc)
+            end
+        end
+    end
+
+    if foundServer then
+        RejoinBtn.Text = "Đang vào..."
+        RejoinBtn.BackgroundColor3 = Color3.fromRGB(40, 200, 40)
+        TeleportService:TeleportToPlaceInstance(placeId, foundServer, LocalPlayer)
+    else
+        RejoinBtn.Text = "Thử lại!"
+        RejoinBtn.BackgroundColor3 = Color3.fromRGB(200, 40, 40)
+        task.wait(1.5)
+        RejoinBtn.Text = "Rejoin (1 Người)"
+        RejoinBtn.BackgroundColor3 = Color3.fromRGB(30, 144, 255)
+    end
+end
+
+-- 3. BẤM NÚT ĐỂ CHẠY
+RejoinBtn.MouseButton1Click:Connect(function()
+    joinLowestPlayerServer()
+end)
