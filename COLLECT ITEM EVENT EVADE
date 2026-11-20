@@ -1,0 +1,1349 @@
+-- Evade: AI nhat Souls* (chay lien tuc, xuong cao, di dao map, nhay theo toc do, ne nextbot, be huong tren khong bang A/D)
+-- RightShift: bat/tat bot | J: bat/tat auto nhay | K: bat/tat chan shiftlock
+
+-- ===== DON BAN CU (neu chay lai script) =====
+local env = (getgenv and getgenv()) or _G
+if env.EvadeSoulsStop then
+    pcall(env.EvadeSoulsStop)
+    env.EvadeSoulsStop = nil
+end
+local RUNNING = true
+local CONNS = {}
+local function track(c)
+    CONNS[#CONNS + 1] = c
+    return c
+end
+
+local Players = game:GetService("Players")
+local PathfindingService = game:GetService("PathfindingService")
+local RunService = game:GetService("RunService")
+local UserInputService = game:GetService("UserInputService")
+local StarterGui = game:GetService("StarterGui")
+local VIM
+pcall(function() VIM = game:GetService("VirtualInputManager") end)
+
+-- ================= CAU HINH =================
+local PREFIX = "Souls"
+local REACH = 4.2
+local MAX_STEP = 7
+local TURN_SPEED = 12          -- rad/giay, toc do xoay camera
+local LOOKAHEAD = 22           -- nhin truoc toi da bao nhieu studs tren duong di
+local AVOID_DIST = 7           -- co vat can phia truoc trong khoang nay thi re
+local HOP_MAX_H = 5.5          -- vat can thap hon so nay thi NHAY QUA, cao hon thi ne
+local HOP_DIST = 6             -- cach vat can < so nay thi nhay
+local JUMP_MIN_SPEED = 30      -- toc do (studs/s) toi thieu de bat dau spam nhay
+local JUMP_STOPS_WITH_BOT = true
+local AIR_DEADZONE = 0.10      -- rad (~6 do): lech it hon thi khong nhan A/D tren khong
+local AIR_SWAP_AD = false      -- doi thanh true neu tren khong bot be nguoc huong (A/D bi dao)
+local FLEE_RADIUS = 55         -- nextbot trong khoang nay thi chay tron
+local BOT_FOLDER_PATH = { "Game", "Players" } -- workspace.Game.Players (nextbot nam o day, ngoai nguoi choi)
+local BOT_NAMES = {}           -- them ten nextbot neu biet, vi du: { "Obunga", "Bob" }
+local COL_NEAR = Color3.fromRGB(60, 255, 120)
+local COL_OTHER = Color3.fromRGB(255, 200, 60)
+
+local lp = Players.LocalPlayer
+local STATE = { on = false, collected = 0, blacklist = {} }
+local JUMP = { on = false, active = false }
+local STEER, AIM, STEER_T = nil, nil, 0
+local HOPT = 0                 -- thoi diem yeu cau nhay vuot vat can
+local SPEED = 0
+local AIR = false              -- dang o tren khong
+local BOTS = {}
+local fleeing = false
+
+local function setSteer(p, aim)
+    STEER = p
+    AIM = aim
+    STEER_T = os.clock()
+end
+local function release()
+    STEER = nil
+    AIM = nil
+end
+
+-- ================= GUI =================
+local GUI_NAME = "EvadeSoulsBot"
+
+local gui = Instance.new("ScreenGui")
+gui.Name = GUI_NAME
+gui.ResetOnSpawn = false
+gui.IgnoreGuiInset = true
+gui.DisplayOrder = 999999
+gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+pcall(function()
+    if syn and syn.protect_gui then syn.protect_gui(gui) end
+end)
+
+local parents = {}
+if gethui then
+    local ok, r = pcall(gethui)
+    if ok and typeof(r) == "Instance" then parents[#parents + 1] = r end
+end
+pcall(function() parents[#parents + 1] = game:GetService("CoreGui") end)
+pcall(function() parents[#parents + 1] = lp:WaitForChild("PlayerGui", 5) end)
+
+for _, p in ipairs(parents) do
+    pcall(function()
+        local old = p:FindFirstChild(GUI_NAME)
+        if old then old:Destroy() end
+    end)
+end
+for _, p in ipairs(parents) do
+    local ok = pcall(function() gui.Parent = p end)
+    if ok and gui.Parent == p then
+        break
+    end
+end
+
+local hlFolder = Instance.new("Folder")
+hlFolder.Name = "Highlights"
+hlFolder.Parent = gui
+
+local frame = Instance.new("Frame")
+frame.Size = UDim2.fromOffset(224, 208)
+frame.Position = UDim2.new(0, 20, 0.5, -104)
+frame.BackgroundColor3 = Color3.fromRGB(24, 24, 28)
+frame.BorderSizePixel = 0
+frame.Parent = gui
+Instance.new("UICorner", frame).CornerRadius = UDim.new(0, 8)
+
+local function makeLabel(text, y, size, color)
+    local l = Instance.new("TextLabel")
+    l.Size = UDim2.new(1, -20, 0, 18)
+    l.Position = UDim2.fromOffset(10, y)
+    l.BackgroundTransparency = 1
+    l.Text = text
+    l.TextColor3 = color
+    l.Font = Enum.Font.Gotham
+    l.TextSize = size
+    l.TextXAlignment = Enum.TextXAlignment.Left
+    l.Parent = frame
+    return l
+end
+
+local function makeButton(text, y, h, color, size)
+    local b = Instance.new("TextButton")
+    b.Size = UDim2.new(1, -20, 0, h)
+    b.Position = UDim2.fromOffset(10, y)
+    b.BackgroundColor3 = color
+    b.Text = text
+    b.TextColor3 = Color3.new(1, 1, 1)
+    b.Font = Enum.Font.GothamBold
+    b.TextSize = size
+    b.Parent = frame
+    Instance.new("UICorner", b).CornerRadius = UDim.new(0, 6)
+    return b
+end
+
+local title = Instance.new("TextLabel")
+title.Size = UDim2.new(1, 0, 0, 24)
+title.BackgroundTransparency = 1
+title.Text = "Evade Souls AI"
+title.TextColor3 = Color3.fromRGB(230, 230, 235)
+title.Font = Enum.Font.GothamBold
+title.TextSize = 14
+title.Parent = frame
+
+local btn = makeButton("TAT", 28, 32, Color3.fromRGB(200, 60, 60), 14)
+local statusLabel = makeLabel("Dang tat", 64, 12, Color3.fromRGB(170, 170, 180))
+local countLabel = makeLabel("Da toi: 0", 82, 12, Color3.fromRGB(170, 170, 180))
+local speedLabel = makeLabel("Toc do: 0 | bot: 0", 100, 12, Color3.fromRGB(170, 170, 180))
+local jumpBtn = makeButton("Auto nhay (J): TAT", 124, 26, Color3.fromRGB(90, 90, 100), 12)
+local lockBtn = makeButton("Tat shiftlock: TAT", 154, 26, Color3.fromRGB(90, 90, 100), 12)
+local hintLabel = makeLabel("RShift/J/K | cam:cam", 185, 10, Color3.fromRGB(120, 120, 130))
+
+local camMode = "cam" -- "cam": ghi thang vao camera | "mouse": xoay bang mousemoverel
+local function updateHint()
+    hintLabel.Text = "RShift/J/K | cam:" .. camMode
+end
+
+local function setStatus(t)
+    statusLabel.Text = t
+end
+
+pcall(function()
+    StarterGui:SetCore("SendNotification", {
+        Title = "Evade Souls AI",
+        Text = "Da tai! RShift: bot | J: nhay | K: shiftlock",
+        Duration = 6,
+    })
+end)
+
+-- ================= PHIM AO (W A S D + Space) =================
+local keys = { W = false, A = false, S = false, D = false }
+local KC = {
+    W = Enum.KeyCode.W, A = Enum.KeyCode.A,
+    S = Enum.KeyCode.S, D = Enum.KeyCode.D,
+}
+local function setKey(k, v)
+    if keys[k] ~= v then
+        keys[k] = v
+        if VIM then pcall(function() VIM:SendKeyEvent(v, KC[k], false, game) end) end
+    end
+end
+local function releaseKeys()
+    for k in pairs(keys) do setKey(k, false) end
+end
+
+local spaceDown = false
+local function setSpace(v)
+    if v ~= spaceDown then
+        spaceDown = v
+        if VIM then pcall(function() VIM:SendKeyEvent(v, Enum.KeyCode.Space, false, game) end) end
+    end
+end
+
+-- Nha phim bat buoc, khong phu thuoc trang thai dang nho
+local function forceRelease()
+    for k, code in pairs(KC) do
+        keys[k] = false
+        if VIM then pcall(function() VIM:SendKeyEvent(false, code, false, game) end) end
+    end
+    spaceDown = false
+    if VIM then pcall(function() VIM:SendKeyEvent(false, Enum.KeyCode.Space, false, game) end) end
+end
+
+-- ================= DANH SACH ITEM + HIGHLIGHT =================
+local ITEMS, HL = {}, {}
+
+local function isSoul(v)
+    if not v:IsA("BasePart") then return false end
+    if v.Name:sub(1, #PREFIX) ~= PREFIX then return false end
+    local model = v:FindFirstAncestorOfClass("Model")
+    if model and Players:GetPlayerFromCharacter(model) then return false end
+    return true
+end
+
+local function addItem(v)
+    if ITEMS[v] then return end
+    ITEMS[v] = true
+    local h = Instance.new("Highlight")
+    h.Adornee = v
+    h.FillColor = COL_OTHER
+    h.OutlineColor = Color3.new(1, 1, 1)
+    h.FillTransparency = 0.6
+    h.OutlineTransparency = 0
+    h.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+    h.Parent = hlFolder
+    HL[v] = h
+end
+
+local function removeItem(v)
+    ITEMS[v] = nil
+    if HL[v] then
+        HL[v]:Destroy()
+        HL[v] = nil
+    end
+end
+
+for _, v in ipairs(workspace:GetDescendants()) do
+    if isSoul(v) then addItem(v) end
+end
+track(workspace.DescendantAdded:Connect(function(v)
+    if isSoul(v) then addItem(v) end
+end))
+track(workspace.DescendantRemoving:Connect(function(v)
+    if ITEMS[v] then removeItem(v) end
+end))
+
+local function alive(item)
+    return item and item.Parent ~= nil and item:IsDescendantOf(workspace) and item.Transparency < 1
+end
+
+-- ================= HAM PHU =================
+local function getChar()
+    local c = lp.Character
+    if not c then return end
+    local h = c:FindFirstChildOfClass("Humanoid")
+    local r = c:FindFirstChild("HumanoidRootPart")
+    if h and r and h.Health > 0 then
+        return c, h, r
+    end
+end
+
+local function feetY(hum, root)
+    return root.Position.Y - hum.HipHeight - root.Size.Y / 2
+end
+
+local function flatDist(a, b)
+    return Vector3.new(a.X - b.X, 0, a.Z - b.Z).Magnitude
+end
+
+local function flatUnit(v)
+    local f = Vector3.new(v.X, 0, v.Z)
+    if f.Magnitude < 1e-4 then return nil end
+    return f.Unit
+end
+
+local function nearest(root)
+    local best, bestD
+    for it in pairs(ITEMS) do
+        local bl = STATE.blacklist[it]
+        if alive(it) and (not bl or os.clock() > bl) then
+            local d = (it.Position - root.Position).Magnitude
+            if not bestD or d < bestD then best, bestD = it, d end
+        end
+    end
+    return best, bestD
+end
+
+local function countItems()
+    local n = 0
+    for it in pairs(ITEMS) do
+        if alive(it) then n += 1 end
+    end
+    return n
+end
+
+local function standPos(item)
+    local params = RaycastParams.new()
+    params.FilterType = Enum.RaycastFilterType.Exclude
+    local filter = { item }
+    if lp.Character then table.insert(filter, lp.Character) end
+    params.FilterDescendantsInstances = filter
+    local res = workspace:Raycast(item.Position, Vector3.new(0, -80, 0), params)
+    if res and res.Distance <= item.Size.Y / 2 + 8 then
+        return res.Position + Vector3.new(0, 1, 0), false
+    end
+    return item.Position, true
+end
+
+local function computePath(fromPos, toPos)
+    local path = PathfindingService:CreatePath({
+        AgentRadius = 3,
+        AgentHeight = 5,
+        AgentCanJump = true,
+        AgentCanClimb = false,
+        WaypointSpacing = 4,
+    })
+    local ok = pcall(function() path:ComputeAsync(fromPos, toPos) end)
+    if ok and path.Status == Enum.PathStatus.Success then
+        return path
+    end
+end
+
+-- Lap duong truoc: chi chay khi co duong that va diem cuoi toi duoc item
+local function planRoute(root, item)
+    local target, isHigh = standPos(item)
+    if isHigh then return nil end
+    local path = computePath(root.Position, target)
+    if not path then return nil end
+    local wps = path:GetWaypoints()
+    local last = wps[#wps]
+    if not last or flatDist(last.Position, target) > 6 then return nil end
+    return path
+end
+
+-- ================= KIEM TRA VAT CAN =================
+local ignoreCache, ignoreChar, ignoreT = {}, nil, 0
+local function getIgnore()
+    local ch = lp.Character
+    if ch ~= ignoreChar or os.clock() - ignoreT > 0.3 then
+        ignoreCache = {}
+        if ch then table.insert(ignoreCache, ch) end
+        for it in pairs(ITEMS) do table.insert(ignoreCache, it) end
+        ignoreChar, ignoreT = ch, os.clock()
+    end
+    return ignoreCache
+end
+
+local function newParams()
+    local params = RaycastParams.new()
+    params.FilterType = Enum.RaycastFilterType.Exclude
+    params.FilterDescendantsInstances = getIgnore()
+    pcall(function() params.RespectCanCollide = true end)
+    return params
+end
+
+-- Nghiem: chi coi la thong khi khong co gi cao hon ~3.5 studs (dung cho duong tat / lookahead)
+local function clearAhead(from, to)
+    local params = newParams()
+    local dv = Vector3.new(to.X - from.X, 0, to.Z - from.Z)
+    local dir = flatUnit(dv)
+    if not dir then return true end
+    local right = dir:Cross(Vector3.yAxis)
+    for _, side in ipairs({ -1.8, 0, 1.8 }) do
+        for _, h in ipairs({ 0.5, 2 }) do
+            local origin = from + Vector3.new(0, h, 0) + right * side
+            if workspace:Raycast(origin, dv, params) then
+                return false
+            end
+        end
+    end
+    return true
+end
+
+-- Tra ve: blocked (tuong cao, phai ne), hop (co vat can thap, nen nhay qua)
+local function probe(origin, feet, d, dist, params)
+    local right = d:Cross(Vector3.yAxis)
+    for _, off in ipairs({ -1.5, 0, 1.5 }) do
+        local o = Vector3.new(origin.X, feet + HOP_MAX_H, origin.Z) + right * off
+        if workspace:Raycast(o, d * dist, params) then
+            return true, false
+        end
+    end
+    local hop = false
+    for _, off in ipairs({ -1.2, 0, 1.2 }) do
+        local o = Vector3.new(origin.X, feet + 1.5, origin.Z) + right * off
+        local hit = workspace:Raycast(o, d * dist, params)
+        if hit and hit.Distance < HOP_DIST then hop = true end
+    end
+    return false, hop
+end
+
+local AVOID_ANGLES = { 25, -25, 50, -50, 75, -75, 100, -100, 130, -130 }
+local function avoidDir(root, feet, want)
+    local params = newParams()
+    local o = root.Position
+    local blocked, hop = probe(o, feet, want, AVOID_DIST, params)
+    if not blocked then return want, hop end
+    for _, deg in ipairs(AVOID_ANGLES) do
+        local d = CFrame.Angles(0, math.rad(deg), 0):VectorToWorldSpace(want)
+        local b2, h2 = probe(o, feet, d, AVOID_DIST, params)
+        if not b2 then return d, h2 end
+    end
+    return want, false
+end
+
+-- ================= NEXTBOT =================
+local function partOf(m)
+    if m:IsA("BasePart") then return m end
+    return m:FindFirstChild("HumanoidRootPart") or m.PrimaryPart or m:FindFirstChildWhichIsA("BasePart")
+end
+
+local function scanBots()
+    local list = {}
+    local folder = workspace
+    for _, n in ipairs(BOT_FOLDER_PATH) do
+        folder = folder and folder:FindFirstChild(n)
+    end
+    if folder and folder ~= workspace then
+        for _, m in ipairs(folder:GetChildren()) do
+            if m:IsA("Model") and m ~= lp.Character and not Players:GetPlayerFromCharacter(m) then
+                local part = partOf(m)
+                if part then list[#list + 1] = part end
+            end
+        end
+    end
+    for _, name in ipairs(BOT_NAMES) do
+        local m = workspace:FindFirstChild(name, true)
+        if m then
+            local part = partOf(m)
+            if part then list[#list + 1] = part end
+        end
+    end
+    BOTS = list
+end
+
+task.spawn(function()
+    while RUNNING do
+        pcall(scanBots)
+        task.wait(0.4)
+    end
+end)
+
+-- Tra ve huong chay tron (phang) va khoang cach toi nextbot gan nhat trong ban kinh
+local function getFlee(root)
+    local best, bd
+    for _, p in ipairs(BOTS) do
+        if p.Parent then
+            local d = (p.Position - root.Position).Magnitude
+            if not bd or d < bd then best, bd = p, d end
+        end
+    end
+    if best and bd < FLEE_RADIUS then
+        local away = flatUnit(root.Position - best.Position)
+        if away then return away, bd end
+    end
+end
+
+-- ================= VET CHAN (de di nguoc xuong bang duong cu) =================
+local CR = {}
+track(lp.CharacterAdded:Connect(function() table.clear(CR) end))
+task.spawn(function()
+    while RUNNING do
+        task.wait(0.2)
+        local c, h, r = getChar()
+        if r and h.FloorMaterial ~= Enum.Material.Air then
+            local p = r.Position
+            local last = CR[#CR]
+            if not last or (p - last).Magnitude > 4 then
+                CR[#CR + 1] = p
+                if #CR > 500 then table.remove(CR, 1) end
+            end
+        end
+    end
+end)
+
+-- ================= CAP NHAT HIGHLIGHT + THONG TIN =================
+local lastNearest
+task.spawn(function()
+    while RUNNING do
+        task.wait(0.1)
+        local _, _, root = getChar()
+        local n
+        if root then n = nearest(root) end
+        if n ~= lastNearest then
+            for it, h in pairs(HL) do
+                if it == n then
+                    h.FillColor = COL_NEAR
+                    h.FillTransparency = 0.2
+                else
+                    h.FillColor = COL_OTHER
+                    h.FillTransparency = 0.6
+                end
+            end
+            lastNearest = n
+        end
+        speedLabel.Text = string.format("Toc do: %d | bot: %d%s%s",
+            math.floor(SPEED), #BOTS, AIR and " | KHONG" or "", fleeing and " | NE BOT" or "")
+    end
+end)
+
+-- ================= AUTO NHAY: chi spam khi du toc do; vuot vat can thi nhay bat ke toc do =================
+local lastPress = 0
+track(RunService.Heartbeat:Connect(function()
+    local _, hum, root = getChar()
+    if root then
+        local v = root.AssemblyLinearVelocity
+        SPEED = Vector3.new(v.X, 0, v.Z).Magnitude
+    else
+        SPEED = 0
+    end
+
+    if JUMP.on then
+        if SPEED >= JUMP_MIN_SPEED then
+            JUMP.active = true
+        elseif SPEED < JUMP_MIN_SPEED * 0.75 then
+            JUMP.active = false
+        end
+    else
+        JUMP.active = false
+    end
+
+    local hopping = STATE.on and (os.clock() - HOPT < 0.15)
+    if not (JUMP.active or hopping) then
+        if spaceDown then setSpace(false) end
+        return
+    end
+    if spaceDown then
+        setSpace(false)
+        return
+    end
+    if hum and hum.FloorMaterial ~= Enum.Material.Air and os.clock() - lastPress > 0.06 then
+        setSpace(true)
+        hum.Jump = true
+        lastPress = os.clock()
+    end
+end))
+
+-- ================= CHAN SHIFTLOCK (MAC DINH TAT) =================
+local noLock = false
+local mlPatched = false
+local mlControllers = {}
+local savedDevEnableMouseLock = nil
+local savedMouseIcon = UserInputService.MouseIcon
+local savedMouseIconEnabled = UserInputService.MouseIconEnabled
+local savedMouseBehavior = UserInputService.MouseBehavior
+local ARROW = "rbxasset://textures/Cursors/KeyboardMouse/ArrowFarCursor.png"
+
+local function patchMouseLock()
+    if not getgc then return end
+    pcall(function()
+        for _, v in ipairs(getgc(true)) do
+            if type(v) == "table" and rawget(v, "mouseLockToggledEvent") and rawget(v, "boundKeys") then
+                if not table.find(mlControllers, v) then
+                    table.insert(mlControllers, v)
+                end
+                if not mlPatched then
+                    local mt = getmetatable(v)
+                    if mt then
+                        if setreadonly then pcall(setreadonly, mt, false) end
+                        local oOffset, oIs, oGet, oEnable =
+                            mt.GetMouseLockOffset, mt.IsMouseLocked, mt.GetIsMouseLocked, mt.EnableMouseLock
+
+                        if oOffset then
+                            mt.GetMouseLockOffset = function(self, ...)
+                                if noLock then return Vector3.new(0, 0, 0) end
+                                return oOffset(self, ...)
+                            end
+                        end
+                        if oIs then
+                            mt.IsMouseLocked = function(self, ...)
+                                if noLock then return false end
+                                return oIs(self, ...)
+                            end
+                        end
+                        if oGet then
+                            mt.GetIsMouseLocked = function(self, ...)
+                                if noLock then return false end
+                                return oGet(self, ...)
+                            end
+                        end
+                        if oEnable then
+                            mt.EnableMouseLock = function(self, e, ...)
+                                if noLock then
+                                    e = false
+                                    pcall(function()
+                                        if type(self) == "table" then
+                                            self.isMouseLocked = false
+                                        end
+                                    end)
+                                end
+                                return oEnable(self, e, ...)
+                            end
+                        end
+                        mlPatched = true
+                    end
+                end
+            end
+        end
+    end)
+end
+
+local function restoreShiftlockState()
+    if savedDevEnableMouseLock ~= nil then
+        pcall(function() lp.DevEnableMouseLock = savedDevEnableMouseLock end)
+    else
+        pcall(function() lp.DevEnableMouseLock = true end)
+    end
+    pcall(function() UserInputService.MouseIcon = savedMouseIcon end)
+    pcall(function() UserInputService.MouseIconEnabled = savedMouseIconEnabled end)
+    pcall(function() UserInputService.MouseBehavior = savedMouseBehavior end)
+
+    for _, ctrl in ipairs(mlControllers) do
+        pcall(function()
+            ctrl.isMouseLocked = false
+            if ctrl.EnableMouseLock then
+                ctrl:EnableMouseLock(false)
+            end
+        end)
+    end
+end
+
+local function setNoLock(v)
+    if v and not noLock then
+        pcall(function() savedDevEnableMouseLock = lp.DevEnableMouseLock end)
+        savedMouseIcon = UserInputService.MouseIcon
+        savedMouseIconEnabled = UserInputService.MouseIconEnabled
+        savedMouseBehavior = UserInputService.MouseBehavior
+    end
+
+    noLock = v
+    lockBtn.Text = "Tat shiftlock: " .. (v and "BAT" or "TAT")
+    lockBtn.BackgroundColor3 = v and Color3.fromRGB(60, 170, 90) or Color3.fromRGB(90, 90, 100)
+
+    if v then
+        patchMouseLock()
+        pcall(function() lp.DevEnableMouseLock = false end)
+        for _, ctrl in ipairs(mlControllers) do
+            pcall(function()
+                ctrl.isMouseLocked = false
+                if ctrl.EnableMouseLock then
+                    ctrl:EnableMouseLock(false)
+                end
+            end)
+        end
+    else
+        restoreShiftlockState()
+    end
+end
+
+lockBtn.MouseButton1Click:Connect(function() setNoLock(not noLock) end)
+
+RunService:BindToRenderStep("EvadeNoShiftlock", Enum.RenderPriority.Last.Value + 1, function()
+    if not noLock then return end
+    pcall(function() lp.DevEnableMouseLock = false end)
+    if UserInputService.MouseBehavior == Enum.MouseBehavior.LockCenter then
+        UserInputService.MouseBehavior = Enum.MouseBehavior.Default
+    end
+    UserInputService.MouseIconEnabled = true
+    UserInputService.MouseIcon = ARROW
+    for _, ctrl in ipairs(mlControllers) do
+        if ctrl.isMouseLocked then
+            pcall(function() ctrl.isMouseLocked = false end)
+        end
+    end
+end)
+
+-- ================= LAI NHAN VAT =================
+-- W luon duoc giu.
+--  * DANG O TREN DAT: chi giu W, camera xoay toi dau nhan vat chay toi do. KHONG nhan A/D.
+--  * DANG O TREN KHONG: khong be huong duoc bang camera, nen nhan them A hoac D (cung W)
+--    de bua huong bay ve huong can toi. Khi huong bay da khop thi tha A/D, bay theo quan tinh.
+-- Camera van xoay ve huong can di (cam: ghi thang | mouse: mousemoverel neu game ghi de camera).
+local lastSetLook, badFrames = nil, 0
+local prevFlat, lastDx = nil, 0
+local ppr = 400
+
+RunService:BindToRenderStep("EvadeSteer", Enum.RenderPriority.Last.Value, function(dt)
+    if not STATE.on or not STEER or os.clock() - STEER_T > 3 then
+        releaseKeys()
+        lastSetLook, prevFlat, lastDx = nil, nil, 0
+        fleeing = false
+        AIR = false
+        return
+    end
+    local _, hum, root = getChar()
+    if not hum or not root then
+        releaseKeys()
+        return
+    end
+    dt = math.clamp(dt, 0.001, 0.1)
+
+    local airborne = hum.FloorMaterial == Enum.Material.Air
+    AIR = airborne
+
+    local cam = workspace.CurrentCamera
+    local camCF = cam.CFrame
+    local camLook = camCF.LookVector
+    local curFlat = flatUnit(camLook) or flatUnit(root.CFrame.LookVector) or Vector3.new(0, 0, -1)
+
+    -- huong can di; toi gan diem dich thi cu chay thang de khong bao gio dung
+    local toS = Vector3.new(STEER.X - root.Position.X, 0, STEER.Z - root.Position.Z)
+    local want = (toS.Magnitude > 1.5) and toS.Unit or curFlat
+
+    -- nextbot: chay nguoc huong bot (tru khi item rat gan va khong nam ve phia bot)
+    fleeing = false
+    local away, bd = getFlee(root)
+    if away then
+        local keep = toS.Magnitude < bd * 0.5 and want:Dot(away) > -0.1
+        if not keep then
+            local d = away
+            if want:Dot(away) > 0 then d = flatUnit(away + want * 0.6) or away end
+            want = d
+            fleeing = true
+        end
+    end
+
+    local feet = feetY(hum, root)
+    local dir, hop = avoidDir(root, feet, want)
+    if hop then HOPT = os.clock() end
+
+    local curPitch = math.asin(math.clamp(camLook.Y, -1, 1))
+    local wantPitch = 0.08
+    if AIM and not fleeing then
+        local dv = AIM - camCF.Position
+        local hor = math.max(Vector3.new(dv.X, 0, dv.Z).Magnitude, 1)
+        wantPitch = math.clamp(math.atan2(dv.Y, hor), -0.9, 0.9)
+    end
+
+    local ang = math.atan2(curFlat:Cross(dir).Y, curFlat:Dot(dir))
+    local maxStep = TURN_SPEED * dt
+    local step = math.clamp(ang, -maxStep, maxStep)
+    local pitchStep = math.clamp(wantPitch - curPitch, -maxStep, maxStep)
+
+    local facing = curFlat
+
+    if camMode == "cam" then
+        if lastSetLook then
+            local d = math.abs(math.atan2(curFlat:Cross(lastSetLook).Y, curFlat:Dot(lastSetLook)))
+            if d > 0.08 then badFrames += 1 else badFrames = math.max(0, badFrames - 1) end
+            if badFrames >= 8 then
+                camMode = "mouse"
+                badFrames = 0
+                lastSetLook = nil
+                updateHint()
+            end
+        end
+        local nl = CFrame.Angles(0, step, 0):VectorToWorldSpace(curFlat)
+        local pitch = curPitch + pitchStep
+        local look = Vector3.new(nl.X * math.cos(pitch), math.sin(pitch), nl.Z * math.cos(pitch))
+        cam.CFrame = CFrame.lookAt(camCF.Position, camCF.Position + look)
+        lastSetLook = nl
+        facing = nl
+    else
+        if prevFlat and math.abs(lastDx) > 3 then
+            local yd = math.atan2(prevFlat:Cross(curFlat).Y, prevFlat:Dot(curFlat))
+            if yd * lastDx < 0 and math.abs(yd) > 0.002 then
+                ppr = math.clamp(ppr * 0.8 + (-lastDx / yd) * 0.2, 50, 4000)
+            end
+        end
+        prevFlat = curFlat
+        local dx = -step * ppr
+        local dy = -pitchStep * ppr
+        lastDx = dx
+        local mmr = mousemoverel
+        if mmr then
+            pcall(mmr, dx, dy)
+        else
+            setStatus("Executor khong co mousemoverel")
+        end
+    end
+
+    if VIM then
+        setKey("W", true)   -- luon giu W
+        setKey("S", false)
+
+        if airborne then
+            -- huong bay hien tai (theo van toc); toc do qua nho thi lay huong nhin
+            local v = root.AssemblyLinearVelocity
+            local vflat = Vector3.new(v.X, 0, v.Z)
+            local vf = (vflat.Magnitude > 4) and vflat.Unit or facing
+            local rv = vf:Cross(Vector3.yAxis)           -- ben phai cua huong bay
+            local aerr = math.atan2(dir:Dot(rv), dir:Dot(vf)) -- duong: can be sang phai
+            local pressD, pressA = false, false
+            if aerr > AIR_DEADZONE then
+                pressD = true
+            elseif aerr < -AIR_DEADZONE then
+                pressA = true
+            end
+            if AIR_SWAP_AD then pressD, pressA = pressA, pressD end
+            setKey("D", pressD)
+            setKey("A", pressA)
+        else
+            -- cham dat: khong nhan A/D
+            setKey("D", false)
+            setKey("A", false)
+        end
+    else
+        hum:Move(dir, false)
+    end
+end)
+
+-- ================= DI TOI 1 DIEM =================
+-- ctx = { item = item hoac nil }
+-- tra ve: "done", "gone", "off", "fail", "retarget", "ok"
+local function goTo(pos, ctx, timeout, radius, checkY)
+    local item = ctx.item
+    local t0 = os.clock()
+    local lastCheck = os.clock()
+    local lastNear = os.clock()
+    local _, _, r0 = getChar()
+    local lastPos = r0 and r0.Position or Vector3.zero
+
+    while true do
+        if not STATE.on then return "off" end
+        setSteer(pos, (item and pos == item.Position) and pos or nil)
+        RunService.Heartbeat:Wait()
+        if not STATE.on then return "off" end
+        local c, h, r = getChar()
+        if not c then return "fail" end
+        if item then
+            if not alive(item) then return "gone" end
+            if (r.Position - item.Position).Magnitude < REACH then return "done" end
+        end
+
+        local near = flatDist(r.Position, pos) < (radius or 3.5)
+        if near and (not checkY or math.abs(feetY(h, r) - pos.Y) < 5) then
+            return "ok"
+        end
+
+        if item and os.clock() - lastNear > 0.4 then
+            lastNear = os.clock()
+            local n = nearest(r)
+            if n and n ~= item
+                and (n.Position - r.Position).Magnitude + 8 < (item.Position - r.Position).Magnitude then
+                return "retarget"
+            end
+        end
+
+        if os.clock() - lastCheck > 1 then
+            if (r.Position - lastPos).Magnitude < 2.5 then return "fail" end
+            lastPos = r.Position
+            lastCheck = os.clock()
+        end
+        if os.clock() - t0 > (timeout or 4) then return "fail" end
+    end
+end
+
+-- ================= DI THEO PATH: LOOKAHEAD + AIM VAO ITEM KHI DUONG THANG THONG =================
+-- tra ve: "done", "gone", "off", "fail", "retarget", "replan", "ok"
+local function followPath(path, ctx)
+    local item = ctx.item
+    local wps = path:GetWaypoints()
+    local idx = 2
+    local t0 = os.clock()
+    local lastCheck = os.clock()
+    local lastNear = os.clock()
+    local lastPlan = 0
+    local _, _, r0 = getChar()
+    local lastPos = r0 and r0.Position or Vector3.zero
+
+    while true do
+        if not STATE.on then return "off" end
+        RunService.Heartbeat:Wait()
+        if not STATE.on then return "off" end
+        local c, h, r = getChar()
+        if not c then return "fail" end
+        if item then
+            if not alive(item) then return "gone" end
+            if (r.Position - item.Position).Magnitude < REACH then return "done" end
+        end
+
+        while idx <= #wps do
+            local wp, prev = wps[idx], wps[idx - 1]
+            local seg = Vector3.new(wp.Position.X - prev.Position.X, 0, wp.Position.Z - prev.Position.Z)
+            local toWp = Vector3.new(wp.Position.X - r.Position.X, 0, wp.Position.Z - r.Position.Z)
+            if toWp.Magnitude < 4.5 or (seg.Magnitude > 0.1 and toWp:Dot(seg) < 0) then
+                if wp.Action == Enum.PathWaypointAction.Jump then HOPT = os.clock() end
+                idx += 1
+            else
+                break
+            end
+        end
+        if idx > #wps then return "ok" end
+
+        if os.clock() - lastPlan > 0.08 then
+            lastPlan = os.clock()
+            local direct = item
+                and math.abs(item.Position.Y - r.Position.Y) < 6
+                and flatDist(item.Position, r.Position) < 70
+                and clearAhead(r.Position, item.Position)
+            if direct then
+                setSteer(item.Position, item.Position)
+            else
+                local target = wps[idx].Position
+                for j = math.min(idx + 3, #wps), idx + 1, -1 do
+                    local p = wps[j].Position
+                    if flatDist(p, r.Position) < LOOKAHEAD and clearAhead(r.Position, p) then
+                        target = p
+                        break
+                    end
+                end
+                setSteer(target, nil)
+            end
+        end
+
+        if os.clock() - lastNear > 0.4 then
+            lastNear = os.clock()
+            local n = nearest(r)
+            if item then
+                if n and n ~= item
+                    and (n.Position - r.Position).Magnitude + 8 < (item.Position - r.Position).Magnitude then
+                    return "retarget"
+                end
+            elseif n then
+                return "retarget" -- dang di dao ma co item xuat hien
+            end
+        end
+
+        if os.clock() - lastCheck > 1 then
+            if (r.Position - lastPos).Magnitude < 2.5 then return "fail" end
+            lastPos = r.Position
+            lastCheck = os.clock()
+        end
+        if os.clock() - t0 > 8 or flatDist(r.Position, wps[idx].Position) > 30 then
+            return "replan"
+        end
+    end
+end
+
+-- ================= TIM BAC / DOC / THANG DE LEO LEN =================
+local function findStep(hum, root, item, visited)
+    local params = OverlapParams.new()
+    params.FilterType = Enum.RaycastFilterType.Exclude
+    local ex = { item }
+    if lp.Character then table.insert(ex, lp.Character) end
+    params.FilterDescendantsInstances = ex
+
+    local myFeet = feetY(hum, root)
+    local curScore = flatDist(root.Position, item.Position) + math.abs(root.Position.Y - item.Position.Y) * 1.5
+    local bestPoint, bestScore, bestPart
+
+    for _, part in ipairs(workspace:GetPartBoundsInRadius(root.Position, 50, params)) do
+        if not visited[part] and part.CanCollide then
+            local point
+            if part:IsA("TrussPart") then
+                if flatDist(part.Position, item.Position) < 35 then
+                    point = part.Position
+                end
+            elseif part.Size.X > 1.5 and part.Size.Z > 1.5 then
+                local rp = RaycastParams.new()
+                rp.FilterType = Enum.RaycastFilterType.Include
+                rp.FilterDescendantsInstances = { part }
+                local origin = part.Position + Vector3.new(0, part.Size.Magnitude, 0)
+                local hit = workspace:Raycast(origin, Vector3.new(0, -part.Size.Magnitude * 2, 0), rp)
+                if hit then
+                    local up = hit.Position.Y - myFeet
+                    if up > 1.5 and up <= MAX_STEP + 1 then
+                        point = hit.Position + Vector3.new(0, 1, 0)
+                    end
+                end
+            end
+            if point then
+                local score = flatDist(point, item.Position) + math.abs(point.Y - item.Position.Y) * 1.5
+                if score < curScore - 2 and (not bestScore or score < bestScore) then
+                    bestPoint, bestScore, bestPart = point, score, part
+                end
+            end
+        end
+    end
+    return bestPoint, bestPart
+end
+
+-- ================= XUONG THAP: NHAY XUONG TU MEP =================
+-- Quet 24 huong, tim cho nen thap hon >= 5 studs ma khong co tuong cao chan,
+-- chon cho dap gan item nhat. Hang rao thap duoc nhay qua tren duong ra mep.
+local function findDrop(hum, root, item)
+    local feet = feetY(hum, root)
+    local params = newParams()
+    local rx, rz = root.Position.X, root.Position.Z
+    local best, bestLand, bestScore, bestDir
+    for a = 0, 345, 15 do
+        local d = Vector3.new(math.cos(math.rad(a)), 0, math.sin(math.rad(a)))
+        local top = Vector3.new(rx, feet + HOP_MAX_H + 1, rz)
+        for dist = 4, 28, 4 do
+            if workspace:Raycast(top, d * dist, params) then break end
+            local P = Vector3.new(rx, root.Position.Y, rz) + d * dist
+            local g = workspace:Raycast(Vector3.new(P.X, feet + 6, P.Z), Vector3.new(0, -150, 0), params)
+            if g then
+                local drop = feet - g.Position.Y
+                if drop >= 5 and drop <= 70 then
+                    local score = flatDist(g.Position, item.Position)
+                        + math.abs(g.Position.Y - item.Position.Y) * 0.6 + dist * 0.4
+                    if not bestScore or score < bestScore then
+                        best, bestLand, bestScore, bestDir = P, g.Position, score, d
+                    end
+                    break
+                end
+            end
+        end
+    end
+    return best, bestLand, bestDir
+end
+
+local function doDrop(item, P, dir)
+    local _, h0, r0 = getChar()
+    if not h0 then return "fail" end
+    local startFeet = feetY(h0, r0)
+    local t0 = os.clock()
+    while true do
+        if not STATE.on then return "off" end
+        RunService.Heartbeat:Wait()
+        local c, h, r = getChar()
+        if not c then return "fail" end
+        if not alive(item) then return "gone" end
+        if (r.Position - item.Position).Magnitude < REACH then return "done" end
+        setSteer(Vector3.new(P.X, r.Position.Y, P.Z) + dir * 6, nil)
+        if feetY(h, r) < startFeet - 3 and h.FloorMaterial ~= Enum.Material.Air then
+            return "ok" -- da xuong toi mat dat thap hon
+        end
+        if os.clock() - t0 > 6 then return "fail" end
+    end
+end
+
+-- ================= XUONG THAP: DI NGUOC VET CHAN (cau thang, doc da di len) =================
+local function descendTrail(item, setStatus)
+    local c, h, r = getChar()
+    if not c then return "fail" end
+    local ci, cd
+    for i = #CR, 1, -1 do
+        local d = (CR[i] - r.Position).Magnitude
+        if not cd or d < cd then ci, cd = i, d end
+    end
+    if not ci or cd > 14 then return "fail" end
+
+    setStatus("Di xuong theo duong cu")
+    local idx = ci
+    local t0 = os.clock()
+    local lastCheck, lastPos = os.clock(), r.Position
+    while true do
+        if not STATE.on then return "off" end
+        RunService.Heartbeat:Wait()
+        local c2, h2, r2 = getChar()
+        if not c2 then return "fail" end
+        if not alive(item) then return "gone" end
+        if (r2.Position - item.Position).Magnitude < REACH then return "done" end
+        if os.clock() - t0 > 40 then return "fail" end
+
+        if feetY(h2, r2) <= item.Position.Y + 6 then return "ok" end
+        if idx <= 1 then return "ok" end
+        local cp = CR[idx]
+        if cp.Y <= item.Position.Y + 6 and flatDist(cp, r2.Position) < 6 then return "ok" end
+        if (CR[idx - 1] - cp).Magnitude > 30 then return "fail" end -- vet chan bi dut
+
+        -- chon vet chan xa nhat phia truoc ma nhin thay duoc (cat goc), khong thi lay diem ke
+        local target = idx - 1
+        for j = math.max(1, idx - 8), idx - 1 do
+            local p = CR[j]
+            if flatDist(p, r2.Position) < 22 and math.abs(p.Y - r2.Position.Y) < 12
+                and clearAhead(r2.Position, p) then
+                target = j
+                break
+            end
+        end
+        local tp = CR[target]
+        setSteer(tp, nil)
+        if flatDist(tp, r2.Position) < 3.5 and math.abs(tp.Y - r2.Position.Y) < 6 then
+            idx = target
+        end
+
+        if os.clock() - lastCheck > 1.5 then
+            if (r2.Position - lastPos).Magnitude < 2.5 then idx = math.max(1, idx - 1) end
+            lastPos = r2.Position
+            lastCheck = os.clock()
+        end
+    end
+end
+
+local function descend(item, setStatus)
+    local c, hum, root = getChar()
+    if not c then return "fail" end
+    local dropP, land, dropDir = findDrop(hum, root, item)
+    if dropP and flatDist(land, item.Position) < 45 then
+        setStatus("Nhay xuong tu mep")
+        return doDrop(item, dropP, dropDir)
+    end
+    if #CR > 3 then
+        local res = descendTrail(item, setStatus)
+        if res ~= "fail" then return res end
+    end
+    if dropP then
+        setStatus("Nhay xuong tu mep")
+        return doDrop(item, dropP, dropDir)
+    end
+    return "fail"
+end
+
+-- ================= DI DAO MAP KHI KHONG CO ITEM =================
+local wanderHist = {}
+
+local function pickWander(root)
+    local params = newParams()
+    local bestGp, bestPath, bestScore
+    for _ = 1, 6 do
+        local ang = math.random() * math.pi * 2
+        local dist = math.random(45, 110)
+        local p = root.Position + Vector3.new(math.cos(ang) * dist, 0, math.sin(ang) * dist)
+        local hit = workspace:Raycast(p + Vector3.new(0, 80, 0), Vector3.new(0, -200, 0), params)
+        if hit and hit.Normal.Y > 0.7 then
+            local gp = hit.Position + Vector3.new(0, 1, 0)
+            local minD = 100
+            for _, hp in ipairs(wanderHist) do
+                minD = math.min(minD, flatDist(hp, gp))
+            end
+            if not bestScore or minD > bestScore then
+                local path = computePath(root.Position, gp)
+                if path then bestGp, bestPath, bestScore = gp, path, minD end
+            end
+        end
+    end
+    return bestGp, bestPath
+end
+
+local function wanderStep(root)
+    local gp, path = pickWander(root)
+    if not gp then
+        -- khong lap duoc duong: chay thang theo 1 huong ngau nhien (ne vat can tu dong)
+        local ang = math.random() * math.pi * 2
+        local d = Vector3.new(math.cos(ang), 0, math.sin(ang))
+        local t0 = os.clock()
+        while STATE.on and os.clock() - t0 < 1.5 do
+            local _, _, r = getChar()
+            if not r then break end
+            if nearest(r) then return end
+            setSteer(r.Position + d * 30, nil)
+            RunService.Heartbeat:Wait()
+        end
+        return
+    end
+    wanderHist[#wanderHist + 1] = gp
+    if #wanderHist > 6 then table.remove(wanderHist, 1) end
+    followPath(path, {})
+end
+
+-- ================= CHAY TOI 1 ITEM =================
+local function finished(res)
+    return res == "done" or res == "gone" or res == "off" or res == "retarget"
+end
+
+local function chase(item, setStatus)
+    local visited, fails = {}, 0
+    local ctx = { item = item }
+    for _ = 1, 40 do
+        if not STATE.on then return "off" end
+        if not alive(item) then return "gone" end
+        local c, hum, root = getChar()
+        if not c then return "fail" end
+        if (root.Position - item.Position).Magnitude < REACH then return "done" end
+
+        local _, isHigh = standPos(item)
+        local fy = feetY(hum, root)
+        local lower = item.Position.Y < fy - 6
+        local nearHeight = math.abs(fy - item.Position.Y) < MAX_STEP
+
+        local path = nil
+        if not isHigh then
+            setStatus("Lap duong toi " .. item.Name)
+            path = planRoute(root, item)
+        end
+
+        if path then
+            setStatus("Chay toi " .. item.Name)
+            local res = followPath(path, ctx)
+            if finished(res) then return res end
+            if res == "ok" then
+                res = goTo(item.Position, ctx, 2, 2, false)
+                if finished(res) then return res end
+            end
+            if res == "fail" then
+                fails += 1
+                if fails >= 3 then return "fail" end
+            end
+        elseif lower then
+            -- item o thap hon nhieu: nhay xuong / di nguoc duong cu
+            local res = descend(item, setStatus)
+            if finished(res) then return res end
+            if res == "fail" then
+                fails += 1
+                if fails >= 2 then return "fail" end
+            end
+        elseif nearHeight and clearAhead(root.Position, item.Position) then
+            setStatus("Chay thang toi " .. item.Name)
+            local res = goTo(item.Position, ctx, 4, 2, false)
+            if finished(res) then return res end
+            fails += 1
+            if fails >= 3 then return "fail" end
+        else
+            -- item cao hon: leo tung bac / doc / thang
+            local point, part = findStep(hum, root, item, visited)
+            if not point then return "fail" end
+            visited[part] = true
+            setStatus("Dang leo len cao")
+            local sp = computePath(root.Position, point)
+            local res
+            if sp then
+                res = followPath(sp, ctx)
+            else
+                res = goTo(point, ctx, 3, 3, true)
+            end
+            if finished(res) then return res end
+        end
+    end
+    return "fail"
+end
+
+-- ================= VONG LAP CHINH =================
+task.spawn(function()
+    while RUNNING do
+        task.wait(0.05)
+        if STATE.on then
+            local c, _, root = getChar()
+            if not c then
+                setStatus("Cho nhan vat...")
+            else
+                local item = nearest(root)
+                if not item then
+                    setStatus("Khong co item | di dao map")
+                    wanderStep(root)
+                else
+                    local res = chase(item, setStatus)
+                    if res == "done" then
+                        local t0 = os.clock()
+                        while STATE.on and alive(item) and os.clock() - t0 < 1.5 do
+                            if not getChar() then break end
+                            setSteer(item.Position, item.Position)
+                            RunService.Heartbeat:Wait()
+                        end
+                        STATE.collected += 1
+                        STATE.blacklist[item] = os.clock() + 10
+                        countLabel.Text = "Da toi: " .. STATE.collected
+                    elseif res == "fail" then
+                        STATE.blacklist[item] = os.clock() + 6
+                    end
+                end
+            end
+        else
+            release()
+            setStatus("Dang tat | item: " .. countItems())
+        end
+    end
+end)
+
+-- ================= BAT / TAT AUTO NHAY =================
+local function setJump(v)
+    JUMP.on = v
+    if not v then JUMP.active = false end
+    jumpBtn.Text = "Auto nhay (J): " .. (v and "BAT" or "TAT")
+    jumpBtn.BackgroundColor3 = v and Color3.fromRGB(60, 170, 90) or Color3.fromRGB(90, 90, 100)
+    if not v then setSpace(false) end
+end
+jumpBtn.MouseButton1Click:Connect(function() setJump(not JUMP.on) end)
+
+-- ================= BAT / TAT BOT =================
+local function setOn(v)
+    STATE.on = v
+    release()
+    btn.Text = v and "BAT" or "TAT"
+    btn.BackgroundColor3 = v and Color3.fromRGB(60, 170, 90) or Color3.fromRGB(200, 60, 60)
+    if v then
+        camMode = "cam"
+        badFrames = 0
+        updateHint()
+    else
+        fleeing = false
+        AIR = false
+        forceRelease()
+        if JUMP_STOPS_WITH_BOT then setJump(false) end
+        local _, hum, root = getChar()
+        if hum and root then
+            hum:Move(Vector3.zero, false)
+            hum:MoveTo(root.Position)
+        end
+        task.delay(0.15, function()
+            if RUNNING and not STATE.on then forceRelease() end
+        end)
+    end
+end
+btn.MouseButton1Click:Connect(function() setOn(not STATE.on) end)
+
+-- ================= PHIM TAT =================
+track(UserInputService.InputBegan:Connect(function(input)
+    if UserInputService:GetFocusedTextBox() then return end
+    if input.KeyCode == Enum.KeyCode.RightShift then
+        setOn(not STATE.on)
+    elseif input.KeyCode == Enum.KeyCode.J then
+        setJump(not JUMP.on)
+    elseif input.KeyCode == Enum.KeyCode.K then
+        setNoLock(not noLock)
+    end
+end))
+
+-- ================= KEO MENU =================
+local dragging, dragStart, startPos
+title.InputBegan:Connect(function(i)
+    if i.UserInputType == Enum.UserInputType.MouseButton1
+        or i.UserInputType == Enum.UserInputType.Touch then
+        dragging, dragStart, startPos = true, i.Position, frame.Position
+    end
+end)
+track(UserInputService.InputChanged:Connect(function(i)
+    if dragging and (i.UserInputType == Enum.UserInputType.MouseMovement
+        or i.UserInputType == Enum.UserInputType.Touch) then
+        local d = i.Position - dragStart
+        frame.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + d.X,
+                                   startPos.Y.Scale, startPos.Y.Offset + d.Y)
+    end
+end))
+track(UserInputService.InputEnded:Connect(function(i)
+    if i.UserInputType == Enum.UserInputType.MouseButton1
+        or i.UserInputType == Enum.UserInputType.Touch then
+        dragging = false
+    end
+end))
+
+-- ================= DON DEP KHI CHAY LAI SCRIPT =================
+env.EvadeSoulsStop = function()
+    RUNNING = false
+    STATE.on = false
+    JUMP.on = false
+    release()
+    pcall(function() RunService:UnbindFromRenderStep("EvadeSteer") end)
+    pcall(function() RunService:UnbindFromRenderStep("EvadeNoShiftlock") end)
+    for _, c in ipairs(CONNS) do
+        pcall(function() c:Disconnect() end)
+    end
+    forceRelease()
+    if noLock then
+        noLock = false
+        pcall(restoreShiftlockState)
+    end
+    pcall(function() gui:Destroy() end)
+end
+
+-- Mac dinh: TAT chan shiftlock, TAT auto nhay, TAT bot
+setNoLock(false)
+setJump(false)
+setOn(false)
+print("[EvadeSouls] Da tai xong. RShift: bot | J: nhay | K: lock")
