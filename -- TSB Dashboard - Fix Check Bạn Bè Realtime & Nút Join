@@ -1,0 +1,507 @@
+-- TSB Dashboard - Fix Check Bạn Bè Realtime & Nút Join
+local Players = game:GetService("Players")
+local CoreGui = game:GetService("CoreGui")
+local UserInputService = game:GetService("UserInputService")
+local TweenService = game:GetService("TweenService")
+local HttpService = game:GetService("HttpService")
+local TeleportService = game:GetService("TeleportService")
+local LocalPlayer = Players.LocalPlayer
+
+local guiName = "TSB_MessengerBubble_GUI"
+if CoreGui:FindFirstChild(guiName) then CoreGui[guiName]:Destroy() end
+if LocalPlayer.PlayerGui:FindFirstChild(guiName) then LocalPlayer.PlayerGui[guiName]:Destroy() end
+
+local ScreenGui = Instance.new("ScreenGui")
+ScreenGui.Name = guiName
+ScreenGui.ResetOnSpawn = false
+ScreenGui.Parent = CoreGui or LocalPlayer:WaitForChild("PlayerGui")
+
+---------------------------------------------------------------------
+-- HELPER FUNCTIONS
+---------------------------------------------------------------------
+local function addCorner(parent, radius)
+    local corner = Instance.new("UICorner")
+    corner.CornerRadius = radius or UDim.new(0, 6)
+    corner.Parent = parent
+    return corner
+end
+
+local function createBtn(parent, text, pos, size, bgCol, font, textCol)
+    local btn = Instance.new("TextButton")
+    btn.Parent = parent
+    btn.Position = pos or UDim2.new(0,0,0,0)
+    btn.Size = size or UDim2.new(1,0,1,0)
+    btn.BackgroundColor3 = bgCol or Color3.fromRGB(35, 35, 45)
+    btn.Font = font or Enum.Font.SourceSansBold
+    btn.Text = text or ""
+    btn.TextColor3 = textCol or Color3.fromRGB(255, 255, 255)
+    btn.TextSize = 12
+    return btn
+end
+
+local function makeDraggable(frame, onDrag, onEnd)
+    local dragging, dragStart, startPos = false, nil, nil
+    frame.InputBegan:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+            dragging = true; dragStart = input.Position; startPos = frame.Position
+        end
+    end)
+    UserInputService.InputChanged:Connect(function(input)
+        if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
+            local delta = input.Position - dragStart
+            frame.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + delta.X, startPos.Y.Scale, startPos.Y.Offset + delta.Y)
+            if onDrag then onDrag(delta) end
+        end
+    end)
+    UserInputService.InputEnded:Connect(function(input)
+        if dragging and (input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch) then
+            dragging = false
+            if onEnd then onEnd() end
+        end
+    end)
+end
+
+---------------------------------------------------------------------
+-- DATABASE GAME NỔI BẬT
+---------------------------------------------------------------------
+local popularGames = {
+    {name = "Blox Fruits", id = 2753915549}, {name = "Blade Ball", id = 13772394085},
+    {name = "BedWars", id = 6872265039}, {name = "Bee Swarm Simulator", id = 1537690962},
+    {name = "Break In 2", id = 13864667823}, {name = "The Strongest Battlegrounds", id = 2788229369},
+    {name = "King Legacy", id = 4520749081}, {name = "Rivals", id = 17603529329},
+    {name = "Sol's RNG", id = 15532962292}, {name = "Pet Simulator 99!", id = 8737899170},
+    {name = "Anime Defenders", id = 17017769292}, {name = "Fisch", id = 16732694052},
+    {name = "Arsenal", id = 286090429}, {name = "Adopt Me!", id = 920587237},
+    {name = "Brookhaven RP", id = 4924922222}, {name = "All Star Tower Defense", id = 4996049630}
+}
+
+---------------------------------------------------------------------
+-- UI ELEMENTS
+---------------------------------------------------------------------
+local CloseZone = Instance.new("Frame")
+CloseZone.Name = "CloseZone"; CloseZone.Parent = ScreenGui
+CloseZone.AnchorPoint = Vector2.new(0.5, 0.5)
+CloseZone.Position = UDim2.new(0.5, 0, 1.1, 0); CloseZone.Size = UDim2.new(0, 60, 0, 60)
+CloseZone.BackgroundColor3 = Color3.fromRGB(230, 50, 50); CloseZone.BackgroundTransparency = 0.2
+addCorner(CloseZone, UDim.new(1, 0))
+
+local CloseStroke = Instance.new("UIStroke")
+CloseStroke.Thickness = 2; CloseStroke.Color = Color3.fromRGB(255, 255, 255); CloseStroke.Parent = CloseZone
+
+local CloseIcon = Instance.new("TextLabel")
+CloseIcon.Parent = CloseZone; CloseIcon.Size = UDim2.new(1, 0, 1, 0)
+CloseIcon.BackgroundTransparency = 1; CloseIcon.Font = Enum.Font.SourceSansBold
+CloseIcon.Text = "✕"; CloseIcon.TextColor3 = Color3.fromRGB(255, 255, 255); CloseIcon.TextSize = 28
+
+local MessengerBubble = Instance.new("ImageButton")
+MessengerBubble.Name = "MessengerBubble"; MessengerBubble.Parent = ScreenGui
+MessengerBubble.BackgroundColor3 = Color3.fromRGB(0, 132, 255)
+MessengerBubble.Position = UDim2.new(0.05, 0, 0.4, 0); MessengerBubble.Size = UDim2.new(0, 54, 0, 54)
+MessengerBubble.AutoButtonColor = true
+addCorner(MessengerBubble, UDim.new(1, 0))
+
+local BubbleStroke = Instance.new("UIStroke")
+BubbleStroke.Thickness = 2; BubbleStroke.Color = Color3.fromRGB(255, 255, 255); BubbleStroke.Parent = MessengerBubble
+
+local MainFrame = Instance.new("Frame")
+MainFrame.Name = "MainFrame"; MainFrame.Parent = ScreenGui
+MainFrame.BackgroundColor3 = Color3.fromRGB(20, 20, 26)
+MainFrame.Position = UDim2.new(0.3, 0, 0.2, 0); MainFrame.Size = UDim2.new(0, 400, 0, 400)
+MainFrame.Visible = false; MainFrame.Active = true
+addCorner(MainFrame, UDim.new(0, 12))
+
+local MainStroke = Instance.new("UIStroke")
+MainStroke.Thickness = 1.5; MainStroke.Color = Color3.fromRGB(70, 70, 90); MainStroke.Parent = MainFrame
+
+local MinimizeBtn = createBtn(MainFrame, "—", UDim2.new(1, -32, 0, 6), UDim2.new(0, 26, 0, 26), Color3.fromRGB(45, 45, 55), Enum.Font.SourceSansBold, Color3.fromRGB(220, 220, 230))
+MinimizeBtn.TextSize = 16
+addCorner(MinimizeBtn, UDim.new(0, 6))
+
+local TabBar = Instance.new("Frame")
+TabBar.Parent = MainFrame; TabBar.BackgroundColor3 = Color3.fromRGB(15, 15, 20)
+TabBar.Position = UDim2.new(0.04, 0, 0.09, 0); TabBar.Size = UDim2.new(0.92, 0, 0, 35)
+addCorner(TabBar, UDim.new(0, 6))
+
+local Tab1Btn = createBtn(TabBar, " ĐỔI GAME NHANH", UDim2.new(0.02, 0, 0.1, 0), UDim2.new(0.47, 0, 0.8, 0), Color3.fromRGB(0, 132, 255))
+addCorner(Tab1Btn, UDim.new(0, 4))
+
+local Tab2Btn = createBtn(TabBar, " CHECK BẠN BÈ", UDim2.new(0.51, 0, 0.1, 0), UDim2.new(0.47, 0, 0.8, 0), Color3.fromRGB(35, 35, 45), Enum.Font.SourceSansBold, Color3.fromRGB(180, 180, 200))
+addCorner(Tab2Btn, UDim.new(0, 4))
+
+---------------------------------------------------------------------
+-- TAB 1: GAME LIST
+---------------------------------------------------------------------
+local Tab1Content = Instance.new("Frame")
+Tab1Content.Parent = MainFrame; Tab1Content.BackgroundTransparency = 1
+Tab1Content.Position = UDim2.new(0.04, 0, 0.2, 0); Tab1Content.Size = UDim2.new(0.92, 0, 0.77, 0)
+
+local SearchBox = Instance.new("TextBox")
+SearchBox.Parent = Tab1Content; SearchBox.BackgroundColor3 = Color3.fromRGB(30, 30, 40)
+SearchBox.Position = UDim2.new(0, 0, 0, 0); SearchBox.Size = UDim2.new(0.72, 0, 0, 35)
+SearchBox.Font = Enum.Font.SourceSans; SearchBox.PlaceholderText = "Nhập tên game..."
+SearchBox.Text = ""; SearchBox.TextColor3 = Color3.fromRGB(255, 255, 255); SearchBox.TextSize = 13
+addCorner(SearchBox, UDim.new(0, 6))
+
+local SearchBtn = createBtn(Tab1Content, "JOIN GAME", UDim2.new(0.75, 0, 0, 0), UDim2.new(0.25, 0, 0, 35), Color3.fromRGB(0, 132, 255))
+addCorner(SearchBtn, UDim.new(0, 6))
+
+local SuggestFrame = Instance.new("ScrollingFrame")
+SuggestFrame.Name = "SuggestFrame"; SuggestFrame.Parent = Tab1Content
+SuggestFrame.BackgroundColor3 = Color3.fromRGB(25, 25, 32); SuggestFrame.Position = UDim2.new(0, 0, 0, 38)
+SuggestFrame.Size = UDim2.new(0.72, 0, 0, 120); SuggestFrame.Visible = false; SuggestFrame.ZIndex = 10
+SuggestFrame.ScrollBarThickness = 4; SuggestFrame.CanvasSize = UDim2.new(0, 0, 0, 0)
+addCorner(SuggestFrame, UDim.new(0, 6))
+
+local GameScroll = Instance.new("ScrollingFrame")
+GameScroll.Parent = Tab1Content; GameScroll.BackgroundColor3 = Color3.fromRGB(15, 15, 20)
+GameScroll.Position = UDim2.new(0, 0, 0.14, 0); GameScroll.Size = UDim2.new(1, 0, 0.85, 0)
+GameScroll.CanvasSize = UDim2.new(0, 0, 0, 0); GameScroll.ScrollBarThickness = 5
+addCorner(GameScroll, UDim.new(0, 6))
+
+local GameListLayout = Instance.new("UIListLayout")
+GameListLayout.Parent = GameScroll; GameListLayout.SortOrder = Enum.SortOrder.LayoutOrder; GameListLayout.Padding = UDim.new(0, 6)
+
+---------------------------------------------------------------------
+-- TAB 2: FRIEND & ANY USER SEARCH
+---------------------------------------------------------------------
+local Tab2Content = Instance.new("Frame")
+Tab2Content.Parent = MainFrame; Tab2Content.BackgroundTransparency = 1
+Tab2Content.Position = UDim2.new(0.04, 0, 0.2, 0); Tab2Content.Size = UDim2.new(0.92, 0, 0.77, 0); Tab2Content.Visible = false
+
+local RefreshBtn = createBtn(Tab2Content, " LÀM MỚI DANH SÁCH BẠN BÈ", UDim2.new(0, 0, 0, 0), UDim2.new(1, 0, 0, 28), Color3.fromRGB(40, 160, 90))
+addCorner(RefreshBtn, UDim.new(0, 6))
+
+local FriendScroll = Instance.new("ScrollingFrame")
+FriendScroll.Parent = Tab2Content; FriendScroll.BackgroundColor3 = Color3.fromRGB(15, 15, 20)
+FriendScroll.Position = UDim2.new(0, 0, 0.11, 0); FriendScroll.Size = UDim2.new(1, 0, 0.72, 0)
+FriendScroll.CanvasSize = UDim2.new(0, 0, 0, 0); FriendScroll.ScrollBarThickness = 5
+addCorner(FriendScroll, UDim.new(0, 6))
+
+local FriendListLayout = Instance.new("UIListLayout")
+FriendListLayout.Parent = FriendScroll; FriendListLayout.SortOrder = Enum.SortOrder.LayoutOrder; FriendListLayout.Padding = UDim.new(0, 6)
+
+local UserSearchContainer = Instance.new("Frame")
+UserSearchContainer.Parent = Tab2Content
+UserSearchContainer.BackgroundColor3 = Color3.fromRGB(28, 28, 36)
+UserSearchContainer.Position = UDim2.new(0, 0, 0.85, 0)
+UserSearchContainer.Size = UDim2.new(1, 0, 0, 42)
+addCorner(UserSearchContainer, UDim.new(0, 6))
+
+local UserSearchBox = Instance.new("TextBox")
+UserSearchBox.Parent = UserSearchContainer
+UserSearchBox.BackgroundTransparency = 1
+UserSearchBox.Position = UDim2.new(0.03, 0, 0.1, 0)
+UserSearchBox.Size = UDim2.new(0.67, 0, 0.8, 0)
+UserSearchBox.Font = Enum.Font.SourceSans
+UserSearchBox.PlaceholderText = "Nhập Username người bất kỳ..."
+UserSearchBox.Text = ""
+UserSearchBox.TextColor3 = Color3.fromRGB(255, 255, 255)
+UserSearchBox.TextSize = 13
+UserSearchBox.TextXAlignment = Enum.TextXAlignment.Left
+
+local UserJoinBtn = createBtn(UserSearchContainer, "JOIN", UDim2.new(0.72, 0, 0.12, 0), UDim2.new(0.25, 0, 0.76, 0), Color3.fromRGB(0, 132, 255))
+addCorner(UserJoinBtn, UDim.new(0, 4))
+
+---------------------------------------------------------------------
+-- LOGIC TELEPORT & QUÉT PRESENCE REALTIME
+---------------------------------------------------------------------
+local function joinGame(placeId, jobId)
+    if jobId and jobId ~= "" then
+        TeleportService:TeleportToPlaceInstance(placeId, jobId, LocalPlayer)
+    else
+        TeleportService:Teleport(placeId, LocalPlayer)
+    end
+end
+
+local function renderGameItem(name, placeId)
+    local ItemFrame = Instance.new("Frame")
+    ItemFrame.Size = UDim2.new(0.98, 0, 0, 50); ItemFrame.BackgroundColor3 = Color3.fromRGB(28, 28, 36); ItemFrame.Parent = GameScroll
+    addCorner(ItemFrame, UDim.new(0, 6))
+
+    local GameImg = Instance.new("ImageLabel")
+    GameImg.Parent = ItemFrame; GameImg.Position = UDim2.new(0.02, 0, 0.1, 0); GameImg.Size = UDim2.new(0, 40, 0, 40)
+    GameImg.BackgroundTransparency = 1; GameImg.Image = "rbxthumb://type=Asset&id=" .. placeId .. "&w=150&h=150"
+    addCorner(GameImg, UDim.new(0, 6))
+
+    local NameLabel = Instance.new("TextLabel")
+    NameLabel.Parent = ItemFrame; NameLabel.BackgroundTransparency = 1; NameLabel.Position = UDim2.new(0.18, 0, 0.2, 0)
+    NameLabel.Size = UDim2.new(0.52, 0, 0, 30); NameLabel.Font = Enum.Font.SourceSansBold
+    NameLabel.Text = name; NameLabel.TextColor3 = Color3.fromRGB(255, 255, 255); NameLabel.TextSize = 13
+    NameLabel.TextXAlignment = Enum.TextXAlignment.Left; NameLabel.TextTruncate = Enum.TextTruncate.AtEnd
+
+    local PlayBtn = createBtn(ItemFrame, "JOIN", UDim2.new(0.72, 0, 0.18, 0), UDim2.new(0.25, 0, 0, 32), Color3.fromRGB(0, 170, 90))
+    addCorner(PlayBtn, UDim.new(0, 4))
+
+    PlayBtn.MouseButton1Click:Connect(function() joinGame(placeId) end)
+end
+
+local function loadGamesList(list)
+    for _, child in ipairs(GameScroll:GetChildren()) do
+        if child:IsA("Frame") then child:Destroy() end
+    end
+    local targetList = list or popularGames
+    for _, g in ipairs(targetList) do renderGameItem(g.name, g.id) end
+    GameScroll.CanvasSize = UDim2.new(0, 0, 0, #targetList * 56)
+end
+
+SearchBox:GetPropertyChangedSignal("Text"):Connect(function()
+    local text = SearchBox.Text:lower()
+    for _, child in ipairs(SuggestFrame:GetChildren()) do
+        if child:IsA("TextButton") then child:Destroy() end
+    end
+
+    if text == "" then SuggestFrame.Visible = false; loadGamesList(popularGames); return end
+
+    local matches = {}
+    for _, gameData in ipairs(popularGames) do
+        if gameData.name:lower():sub(1, #text) == text or gameData.name:lower():find(text) then
+            table.insert(matches, gameData)
+        end
+    end
+
+    if #matches > 0 then
+        SuggestFrame.Visible = true
+        for _, g in ipairs(matches) do
+            local ItemBtn = createBtn(SuggestFrame, "   " .. g.name, nil, UDim2.new(1, 0, 0, 30), Color3.fromRGB(35, 35, 45), Enum.Font.SourceSans)
+            ItemBtn.BackgroundTransparency = 0.1; ItemBtn.TextXAlignment = Enum.TextXAlignment.Left; ItemBtn.ZIndex = 11
+            ItemBtn.MouseButton1Click:Connect(function()
+                SearchBox.Text = g.name
+                SuggestFrame.Visible = false
+                loadGamesList({g})
+            end)
+        end
+        SuggestFrame.CanvasSize = UDim2.new(0, 0, 0, #matches * 30)
+    else
+        SuggestFrame.Visible = false
+    end
+end)
+
+SearchBtn.MouseButton1Click:Connect(function()
+    SuggestFrame.Visible = false
+    local input = SearchBox.Text
+    if input == "" then loadGamesList(popularGames); return end
+    local id = tonumber(input:match("%d+"))
+    if id then joinGame(id) end
+end)
+
+---------------------------------------------------------------------
+-- HÀM LOAD BẠN BÈ QUÉT PRESENCE THỜI GIAN THỰC
+---------------------------------------------------------------------
+local function loadFriendsData()
+    for _, child in ipairs(FriendScroll:GetChildren()) do
+        if child:IsA("Frame") then child:Destroy() end
+    end
+
+    local success, friendsPages = pcall(function() return Players:GetFriendsAsync(LocalPlayer.UserId) end)
+    if not success or not friendsPages then return end
+
+    local friendList = {}
+    local userIds = {}
+
+    while true do
+        for _, friend in ipairs(friendsPages:GetCurrentPage()) do
+            table.insert(friendList, friend)
+            table.insert(userIds, friend.Id)
+        end
+        if friendsPages.IsFinished then break else friendsPages:AdvanceToNextPageAsync() end
+    end
+
+    -- Quét Presence Realtime bằng RoProxy
+    local httpReq = (syn and syn.request) or (http and http.request) or request or HttpService.RequestAsync
+    local presenceDataMap = {}
+
+    if httpReq and #userIds > 0 then
+        -- Chia nhỏ request để tránh quá tải API
+        for i = 1, #userIds, 100 do
+            local batchIds = {}
+            for j = i, math.min(i + 99, #userIds) do table.insert(batchIds, userIds[j]) end
+
+            local reqSuccess, response = pcall(function()
+                return httpReq({
+                    Url = "https://presence.roproxy.com/v1/presence/users",
+                    Method = "POST",
+                    Headers = {["Content-Type"] = "application/json"},
+                    Body = HttpService:JSONEncode({userIds = batchIds})
+                })
+            end)
+
+            if reqSuccess and response.StatusCode == 200 then
+                local res = HttpService:JSONDecode(response.Body)
+                if res and res.userPresences then
+                    for _, p in ipairs(res.userPresences) do
+                        presenceDataMap[p.userId] = p
+                    end
+                end
+            end
+        end
+    end
+
+    -- Hiển thị ra UI
+    for idx, friend in ipairs(friendList) do
+        local ItemFrame = Instance.new("Frame")
+        ItemFrame.Size = UDim2.new(0.98, 0, 0, 48); ItemFrame.BackgroundColor3 = Color3.fromRGB(28, 28, 36); ItemFrame.Parent = FriendScroll
+        addCorner(ItemFrame, UDim.new(0, 6))
+
+        local AvatarImg = Instance.new("ImageLabel")
+        AvatarImg.Parent = ItemFrame; AvatarImg.Position = UDim2.new(0.02, 0, 0.1, 0); AvatarImg.Size = UDim2.new(0, 38, 0, 38)
+        AvatarImg.BackgroundTransparency = 1; AvatarImg.Image = "rbxthumb://type=AvatarHeadShot&id=" .. friend.Id .. "&w=150&h=150"
+        addCorner(AvatarImg, UDim.new(1, 0))
+
+        local NameLabel = Instance.new("TextLabel")
+        NameLabel.Parent = ItemFrame; NameLabel.BackgroundTransparency = 1; NameLabel.Position = UDim2.new(0.18, 0, 0.1, 0)
+        NameLabel.Size = UDim2.new(0.5, 0, 0, 18); NameLabel.Font = Enum.Font.SourceSansBold
+        NameLabel.Text = friend.DisplayName or friend.Username; NameLabel.TextColor3 = Color3.fromRGB(255, 255, 255)
+        NameLabel.TextSize = 13; NameLabel.TextXAlignment = Enum.TextXAlignment.Left
+
+        local StatusLabel = Instance.new("TextLabel")
+        StatusLabel.Parent = ItemFrame; StatusLabel.BackgroundTransparency = 1; StatusLabel.Position = UDim2.new(0.18, 0, 0.52, 0)
+        StatusLabel.Size = UDim2.new(0.5, 0, 0, 16); StatusLabel.Font = Enum.Font.SourceSans
+        StatusLabel.TextSize = 11; StatusLabel.TextXAlignment = Enum.TextXAlignment.Left
+
+        local presence = presenceDataMap[friend.Id]
+        local inGame = false
+        local targetPlaceId, targetJobId
+
+        if presence then
+            if presence.userPresenceType == 2 then -- In Game
+                inGame = true
+                targetPlaceId = presence.placeId
+                targetJobId = presence.gameId
+                StatusLabel.Text = " Đang Trong Game"; StatusLabel.TextColor3 = Color3.fromRGB(80, 220, 100)
+            elseif presence.userPresenceType == 1 then -- Online Website
+                StatusLabel.Text = " Khung Chờ / Website"; StatusLabel.TextColor3 = Color3.fromRGB(240, 200, 80)
+            elseif presence.userPresenceType == 3 then -- Studio
+                StatusLabel.Text = " Trong Studio"; StatusLabel.TextColor3 = Color3.fromRGB(200, 100, 255)
+            else
+                StatusLabel.Text = " Offline"; StatusLabel.TextColor3 = Color3.fromRGB(150, 150, 150)
+            end
+        else
+            StatusLabel.Text = " Offline"; StatusLabel.TextColor3 = Color3.fromRGB(150, 150, 150)
+        end
+
+        local JoinBtn = createBtn(ItemFrame, inGame and "JOIN" or "OFFLINE", UDim2.new(0.72, 0, 0.18, 0), UDim2.new(0.25, 0, 0, 30), 
+            inGame and Color3.fromRGB(0, 132, 255) or Color3.fromRGB(50, 50, 60), 
+            Enum.Font.SourceSansBold, 
+            inGame and Color3.fromRGB(255, 255, 255) or Color3.fromRGB(120, 120, 130))
+        JoinBtn.TextSize = 11
+        addCorner(JoinBtn, UDim.new(0, 4))
+
+        JoinBtn.MouseButton1Click:Connect(function()
+            if inGame and targetPlaceId then
+                JoinBtn.Text = "ĐANG VÀO..."
+                joinGame(targetPlaceId, targetJobId)
+            end
+        end)
+    end
+    FriendScroll.CanvasSize = UDim2.new(0, 0, 0, #friendList * 54)
+end
+
+---------------------------------------------------------------------
+-- TÌM NGƯỜI BẤT KỲ QUA ROPROXY API & JOIN TRỰC TIẾP
+---------------------------------------------------------------------
+UserJoinBtn.MouseButton1Click:Connect(function()
+    local targetUsername = UserSearchBox.Text:gsub("%s+", "")
+    if targetUsername == "" then return end
+    
+    local httpReq = (syn and syn.request) or (http and http.request) or request or HttpService.RequestAsync
+    if not httpReq then
+        UserJoinBtn.Text = "LỖI EXECUTOR!"
+        return
+    end
+
+    UserJoinBtn.Text = "ĐANG TÌM..."
+    
+    local success, userId = pcall(function()
+        return Players:GetUserIdFromNameAsync(targetUsername)
+    end)
+    
+    if not success or not userId then
+        UserJoinBtn.Text = "SAI TÊN!"
+        UserJoinBtn.BackgroundColor3 = Color3.fromRGB(200, 50, 50)
+        task.wait(1.5)
+        UserJoinBtn.Text = "JOIN"
+        UserJoinBtn.BackgroundColor3 = Color3.fromRGB(0, 132, 255)
+        return
+    end
+
+    local reqSuccess, response = pcall(function()
+        return httpReq({
+            Url = "https://presence.roproxy.com/v1/presence/users",
+            Method = "POST",
+            Headers = {["Content-Type"] = "application/json"},
+            Body = HttpService:JSONEncode({userIds = {userId}})
+        })
+    end)
+
+    if reqSuccess and response.StatusCode == 200 then
+        local data = HttpService:JSONDecode(response.Body)
+        local userPresence = data.userPresences and data.userPresences[1]
+
+        if userPresence and userPresence.userPresenceType == 2 and userPresence.placeId then
+            UserJoinBtn.Text = "ĐANG VÀO..."
+            UserJoinBtn.BackgroundColor3 = Color3.fromRGB(0, 200, 100)
+            joinGame(userPresence.placeId, userPresence.gameId)
+        else
+            UserJoinBtn.Text = "ẨN PRIVACY/OFF"
+            UserJoinBtn.BackgroundColor3 = Color3.fromRGB(200, 120, 0)
+        end
+    else
+        UserJoinBtn.Text = "LỖI KẾT NỐI!"
+    end
+
+    task.wait(2)
+    UserJoinBtn.Text = "JOIN"
+    UserJoinBtn.BackgroundColor3 = Color3.fromRGB(0, 132, 255)
+end)
+
+---------------------------------------------------------------------
+-- SỰ KIỆN KÉO THẢ & CHUYỂN TAB
+---------------------------------------------------------------------
+local isMoved = false
+local function showCloseZone(show)
+    local targetPos = show and UDim2.new(0.5, 0, 0.88, 0) or UDim2.new(0.5, 0, 1.1, 0)
+    TweenService:Create(CloseZone, TweenInfo.new(0.25, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {Position = targetPos}):Play()
+end
+
+makeDraggable(MessengerBubble, function(delta)
+    if math.abs(delta.X) > 5 or math.abs(delta.Y) > 5 then isMoved = true end
+    showCloseZone(true)
+    local distance = ((MessengerBubble.AbsolutePosition + MessengerBubble.AbsoluteSize/2) - (CloseZone.AbsolutePosition + CloseZone.AbsoluteSize/2)).Magnitude
+    local isNear = distance < 50
+    TweenService:Create(CloseZone, TweenInfo.new(0.1), {
+        Size = isNear and UDim2.new(0, 75, 0, 75) or UDim2.new(0, 60, 0, 60),
+        BackgroundColor3 = isNear and Color3.fromRGB(255, 20, 20) or Color3.fromRGB(230, 50, 50)
+    }):Play()
+end, function()
+    showCloseZone(false)
+    local distance = ((MessengerBubble.AbsolutePosition + MessengerBubble.AbsoluteSize/2) - (CloseZone.AbsolutePosition + CloseZone.AbsoluteSize/2)).Magnitude
+    if distance < 50 then
+        TweenService:Create(MessengerBubble, TweenInfo.new(0.15), {Size = UDim2.new(0, 0, 0, 0)}):Play()
+        task.wait(0.15)
+        ScreenGui:Destroy()
+    end
+end)
+
+makeDraggable(MainFrame)
+
+MessengerBubble.MouseButton1Click:Connect(function()
+    if not isMoved then MainFrame.Visible = not MainFrame.Visible end
+    isMoved = false
+end)
+
+MinimizeBtn.MouseButton1Click:Connect(function() MainFrame.Visible = false end)
+
+local function switchTab(isTab1)
+    Tab1Content.Visible = isTab1; Tab2Content.Visible = not isTab1
+    Tab1Btn.BackgroundColor3 = isTab1 and Color3.fromRGB(0, 132, 255) or Color3.fromRGB(35, 35, 45)
+    Tab1Btn.TextColor3 = isTab1 and Color3.fromRGB(255, 255, 255) or Color3.fromRGB(180, 180, 200)
+    Tab2Btn.BackgroundColor3 = not isTab1 and Color3.fromRGB(0, 132, 255) or Color3.fromRGB(35, 35, 45)
+    Tab2Btn.TextColor3 = not isTab1 and Color3.fromRGB(255, 255, 255) or Color3.fromRGB(180, 180, 200)
+end
+
+Tab1Btn.MouseButton1Click:Connect(function() switchTab(true) end)
+Tab2Btn.MouseButton1Click:Connect(function() switchTab(false) end)
+RefreshBtn.MouseButton1Click:Connect(loadFriendsData)
+
+loadGamesList(popularGames)
+task.spawn(loadFriendsData)
