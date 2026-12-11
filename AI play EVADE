@@ -1,13 +1,8 @@
--- AI Auto Play Evade (BAN HOP - TUONG THICH DIEN THOAI + PC)
+-- AI Auto Play Evade (BAN HOP)
 -- * Phan AI CHAY / LAI / CAMERA: lay NGUYEN tu ban GOC THAT (quet 16 huong, camera xoay gioi han TURN_SPEED, giu W, A/D tren khong; KHONG ep WalkSpeed/van toc). Auto nhay chi spam khi chay du toc do JUMP_SPEED_DEFAULT (33)
 -- * Cac nut bat/tat + tinh nang (hitbox, cuu nguoi, leo cau thang, tu dong dong bang ket qua, guc, antilag...): giu nguyen cua ban nang cap
--- * THEM: Antilag TOAN DIEN [K], tu dong Join Game, GUI moi (thu gon/dong/nut noi/keo xoa)
--- * MOI (DIEN THOAI):
---     - Tu nhan biet thiet bi cam ung (IS_MOBILE). Tren dien thoai AI di chuyen bang Humanoid:Move (khong phu thuoc ban phim ao W/A/D)
---     - Khong chuyen sang che do "mouse" neu executor khong co mousemoverel (giu che do camera)
---     - Nut/chu to hon, bo cap phim tat, giam tan suat quet de bot lag, nut bat/tat bam bang tay
---     - Cuu nguoi: them du phong fireproximityprompt khi khong gui duoc phim E
--- Phim tat (PC): Z bat/tat AI | U an/hien menu | H nhay | J hitbox | L antilag | K antilag toan dien | N dong bang ket qua | B guc
+-- * THEM: Antilag TOAN DIEN [K] (xoa part/mesh khong va cham, an part co va cham de van dung duoc, nguoi choi chi con body), tu dong Join Game, GUI moi (thu gon/dong/nut noi/keo xoa)
+-- Z: bat/tat AI | U: an/hien menu | H nhay | J hitbox | L antilag | K antilag toan dien | N dong bang ket qua | B guc 
 
 -- ===== DON BAN CU: moi lan execute, ban cu bi dung va xoa hoan toan =====
 local env = (getgenv and getgenv()) or _G
@@ -170,26 +165,13 @@ LADDER_EXPLORE_EVERY = 0        -- moi bao nhieu giay thi chu dong leo 1 cau tha
 AL_FULLBRIGHT = true
 
 -- ---- ANTILAG TOAN DIEN [K] ----
+-- Manh hon antilag thuong: XOA moi part/mesh khong va cham (khoi phuc duoc khi tat), part CO va cham thi giu nhung AN hoan toan
+-- (de van dung duoc, khong roi void). Nguoi choi: giu than (body), xoa phu kien/quan ao/tool.
+-- Dia hinh (Terrain) khong xoa duoc vi do chinh la mat dat - chi tat trang tri/nuoc.
 AL_ULTRA_RENDER_OFF = false  -- true: tat han render 3D (man hinh den). false: van ve hinh (thay nguoi choi tro trui)
 AL_ULTRA_FPSCAP = 0          -- gioi han FPS khi bat (0 = khong dong vao FPS cap)
 AL_ULTRA_MUTE = true         -- tat tieng (Sound.Volume = 0)
 AL_ULTRA_STOP_ANIMS = true   -- dung animation cua nguoi choi khac + nextbot (khong anh huong nhan vat cua ban)
-
--- ---- DIEN THOAI ----
--- Tu nhan biet: co man hinh cam ung va khong co ban phim => dien thoai/may tinh bang.
--- Neu nhan sai, dat tay: MOBILE_FORCE = true (ep dien thoai) hoac false (ep PC). De nil = tu dong.
-MOBILE_FORCE = nil
-MOBILE_USE_MOVE = true       -- dien thoai: di chuyen bang Humanoid:Move thay vi phim ao W/A/D (on dinh hon tren cam ung)
-
-IS_MOBILE = UserInputService.TouchEnabled and not UserInputService.KeyboardEnabled
-if MOBILE_FORCE ~= nil then IS_MOBILE = MOBILE_FORCE and true or false end
-USE_MOVE = (IS_MOBILE and MOBILE_USE_MOVE) or (VIM == nil)
-if IS_MOBILE then
-    -- giam tai CPU tren may yeu
-    DECIDE_EVERY = 0.16
-    GUI_SCAN_EVERY = 1.5
-    INFO_EVERY = 0.5
-end
 
 -- ============================================================
 -- ================= HET KHU VUC CHINH SUA ====================
@@ -215,7 +197,7 @@ local PROF = { dec = 0, hb = 0, rs = 0 }
 local DOWNED, downReason = false, ""
 local GF = { resOpen = false, closeBtn = nil, downedUI = false, joinOpen = false, joinBtn = nil, joinStale = false }
 local PAUSED = false
-local camMode = "cam" -- "cam": ghi thang vao camera | "mouse": xoay bang mousemoverel (tu chuyen khi game ghi de camera, CHI khi co mousemoverel)
+local camMode = "cam" -- "cam": ghi thang vao camera | "mouse": xoay bang mousemoverel (tu chuyen khi game ghi de camera)
 local WANDER = { goal = nil, t0 = 0 }
 local LAD = { state = "idle", goal = nil, hold = false, climb = false, target = nil, tries = 0,
               t0 = 0, t1 = 0, startY = 0, bestY = 0, lastRise = 0, cool = 0, lastEnd = os.clock() }
@@ -265,12 +247,12 @@ do
     end
 end
 
--- ================= GUI (responsive PC + mobile) =================
+-- ================= GUI (thiet ke lai: responsive PC + mobile) =================
 -- * Cua so co: thu gon (-), dong (x). Khi dong => hien NUT NOI (bam de mo lai).
 -- * Giu & keo nut noi => hien vong tron do co dau X o day man hinh; tha vao do = xoa/vo hieu hoa script (nhu Messenger).
 -- * Cua so + nut noi luon bi gioi han trong man hinh (khong the keo ra ngoai mep).
 local U = { rows = {} }
-local UI = { open = true, collapsed = false, wx = IS_MOBILE and 64 or 12, wy = IS_MOBILE and 48 or 56 }
+local UI = { open = true, collapsed = false, wx = 12, wy = 56 }
 
 do
     local TweenService = game:GetService("TweenService")
@@ -282,8 +264,6 @@ do
     }
     UI.C = C
     local FB, FM, FR = Enum.Font.GothamBold, Enum.Font.GothamMedium, Enum.Font.Gotham
-    local BTN = IS_MOBILE and 38 or 32          -- kich thuoc nut tieu de (to hon cho cam ung)
-    local ROWH = IS_MOBILE and 46 or 40         -- chieu cao hang cong tac
 
     local function mk(class, props, parent)
         local o = Instance.new(class)
@@ -325,24 +305,24 @@ do
     UI.head = head
     local ttl = text(head, "AI Auto Play Evade", 15, C.text, FB)
     ttl.Position = UDim2.fromOffset(14, 0)
-    ttl.Size = UDim2.new(1, -(BTN * 2 + 80), 1, 0)
+    ttl.Size = UDim2.new(1, -160, 1, 0)
     U.fps = text(head, "60 fps", 11, C.sub, FR, Enum.TextXAlignment.Right)
-    U.fps.Position = UDim2.new(1, -(BTN * 2 + 74), 0, 0)
-    U.fps.Size = UDim2.fromOffset(60, 46)
+    U.fps.Position = UDim2.new(1, -150, 0, 0)
+    U.fps.Size = UDim2.fromOffset(66, 46)
 
     local function iconButton(pos)
         local b = mk("TextButton", {
             Text = "", AutoButtonColor = true, BackgroundColor3 = C.card2,
-            Size = UDim2.fromOffset(BTN, BTN), Position = pos,
+            Size = UDim2.fromOffset(32, 32), Position = pos,
         }, head)
         corner(b, 8)
         return b
     end
-    UI.collapseBtn = iconButton(UDim2.new(1, -(BTN * 2 + 12), 0.5, -BTN / 2))
+    UI.collapseBtn = iconButton(UDim2.new(1, -78, 0.5, -16))
     bar(UI.collapseBtn, 12, 2, 0, C.text)
     UI.plusBar = bar(UI.collapseBtn, 2, 12, 0, C.text)
     UI.plusBar.Visible = false
-    UI.closeBtn = iconButton(UDim2.new(1, -(BTN + 8), 0.5, -BTN / 2))
+    UI.closeBtn = iconButton(UDim2.new(1, -40, 0.5, -16))
     bar(UI.closeBtn, 16, 2, 45, C.text)
     bar(UI.closeBtn, 16, 2, -45, C.text)
 
@@ -350,7 +330,7 @@ do
         Name = "Body", BackgroundTransparency = 1, BorderSizePixel = 0,
         Position = UDim2.fromOffset(0, 46), Size = UDim2.new(1, 0, 1, -46),
         CanvasSize = UDim2.new(0, 0, 0, 0), AutomaticCanvasSize = Enum.AutomaticSize.Y,
-        ScrollBarThickness = IS_MOBILE and 5 or 3, ScrollBarImageColor3 = C.stroke,
+        ScrollBarThickness = 3, ScrollBarImageColor3 = C.stroke,
         ScrollingDirection = Enum.ScrollingDirection.Y, ElasticBehavior = Enum.ElasticBehavior.Never,
     }, win)
     UI.body = body
@@ -370,7 +350,7 @@ do
     corner(card, 10)
     U.btn = mk("TextButton", {
         Text = "", AutoButtonColor = true, BackgroundColor3 = C.red, TextColor3 = C.white,
-        Font = FB, TextSize = 15, Size = UDim2.new(1, -20, 0, IS_MOBILE and 48 or 44), Position = UDim2.fromOffset(10, 10),
+        Font = FB, TextSize = 15, Size = UDim2.new(1, -20, 0, 44), Position = UDim2.fromOffset(10, 10),
     }, card)
     corner(U.btn, 10)
     local function infoLine(y, size, color, font)
@@ -379,13 +359,11 @@ do
         l.Size = UDim2.new(1, -24, 0, 16)
         return l
     end
-    local y0 = IS_MOBILE and 64 or 60
-    U.status = infoLine(y0, 13, C.text, FM)
-    U.info = infoLine(y0 + 20, 11, C.sub)
-    U.diag = infoLine(y0 + 36, 11, C.sub)
-    U.hb = infoLine(y0 + 52, 11, C.sub)
-    U.perf = infoLine(y0 + 68, 11, C.accent)
-    card.Size = UDim2.new(1, 0, 0, y0 + 90)
+    U.status = infoLine(60, 13, C.text, FM)
+    U.info = infoLine(80, 11, C.sub)
+    U.diag = infoLine(96, 11, C.sub)
+    U.hb = infoLine(112, 11, C.sub)
+    U.perf = infoLine(128, 11, C.accent)
     U.status.Text = "Dang tat"
 
     -- ---------- tieu de nhom ----------
@@ -396,9 +374,9 @@ do
         return l
     end
 
-    -- ---------- hang cong tac: nhan + phim tat (chi PC) + cong tac gat ----------
+    -- ---------- hang cong tac: nhan + phim tat + cong tac gat ----------
     local function row(id, labelText, key, sub)
-        local h = sub and 52 or ROWH
+        local h = sub and 52 or 40
         local f = mk("Frame", {
             BackgroundColor3 = C.card, BorderSizePixel = 0, Size = UDim2.new(1, 0, 0, h), LayoutOrder = nextOrd(),
         }, body)
@@ -407,25 +385,19 @@ do
         local kw = math.max(24, #kt * 8 + 12)
         local lb = text(f, labelText, 13, C.text, FM)
         lb.Position = UDim2.fromOffset(12, sub and 6 or 0)
-        if IS_MOBILE then
-            lb.Size = UDim2.new(1, -76, 0, sub and 20 or h)
-        else
-            lb.Size = UDim2.new(1, -(62 + kw + 18), 0, sub and 20 or h)
-        end
+        lb.Size = UDim2.new(1, -(62 + kw + 18), 0, sub and 20 or h)
         if sub then
             local sl = text(f, sub, 10, C.sub)
             sl.Position = UDim2.fromOffset(12, 27)
             sl.Size = UDim2.new(1, -24, 0, 16)
         end
-        if not IS_MOBILE then
-            local cap = text(f, kt, 11, C.sub, FB, Enum.TextXAlignment.Center)
-            cap.BackgroundTransparency = 0
-            cap.BackgroundColor3 = C.card2
-            cap.AnchorPoint = Vector2.new(1, 0.5)
-            cap.Position = UDim2.new(1, -62, 0, sub and 16 or h / 2)
-            cap.Size = UDim2.fromOffset(kw, 20)
-            corner(cap, 5)
-        end
+        local cap = text(f, kt, 11, C.sub, FB, Enum.TextXAlignment.Center)
+        cap.BackgroundTransparency = 0
+        cap.BackgroundColor3 = C.card2
+        cap.AnchorPoint = Vector2.new(1, 0.5)
+        cap.Position = UDim2.new(1, -62, 0, sub and 16 or h / 2)
+        cap.Size = UDim2.fromOffset(kw, 20)
+        corner(cap, 5)
         local sw = mk("Frame", {
             BackgroundColor3 = C.off, BorderSizePixel = 0, AnchorPoint = Vector2.new(1, 0.5),
             Position = UDim2.new(1, -12, 0, sub and 16 or h / 2), Size = UDim2.fromOffset(44, 24),
@@ -465,10 +437,7 @@ do
     row("alFull", "Antilag", KEY_AL_FULL, "Giam do hoa, van ve hinh")
     row("ultra", "Antilag toan dien", KEY_AL_ULTRA, "Xoa part/mesh/phu kien, giu va cham")
 
-    local footText = IS_MOBILE
-        and "Keo tieu de de di chuyen. Bam - de thu gon, x de dong (se hien nut noi tron). Keo nut noi vao vong do de xoa script."
-        or "U: an/hien menu  |  F: dump thong tin  |  Keo tieu de de di chuyen. Bam - de thu gon, x de dong (se hien nut noi)."
-    local foot = text(body, footText, 10, C.sub)
+    local foot = text(body, "U: an/hien menu  |  F: dump thong tin  |  Keo tieu de de di chuyen. Bam - de thu gon, x de dong (se hien nut noi).", 10, C.sub)
     foot.TextWrapped = true
     foot.TextTruncate = Enum.TextTruncate.None
     foot.TextYAlignment = Enum.TextYAlignment.Top
@@ -476,13 +445,11 @@ do
     foot.LayoutOrder = nextOrd()
 
     -- ---------- nut noi (bubble) + vong tron xoa ----------
-    local BUB = IS_MOBILE and 58 or 54
-    UI.BUB = BUB
     local bubble = mk("Frame", {
-        Name = "Bubble", BackgroundColor3 = C.bg, Size = UDim2.fromOffset(BUB, BUB), Visible = false,
+        Name = "Bubble", BackgroundColor3 = C.bg, Size = UDim2.fromOffset(54, 54), Visible = false,
         Active = true, ZIndex = 10,
     }, gui)
-    corner(bubble, BUB / 2)
+    corner(bubble, 27)
     UI.bubbleStroke = stroke(bubble, C.accent, 3)
     local ring = mk("Frame", {
         BackgroundTransparency = 1, AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.new(0.5, 0, 0.5, 2),
@@ -531,7 +498,7 @@ do
         UI.wx, UI.wy = UI.clamp(UI.wx, UI.wy, w, h)
         UI.win.Position = UDim2.fromOffset(UI.wx, UI.wy)
         if UI.bx then
-            UI.bx, UI.by = UI.clamp(UI.bx, UI.by, BUB, BUB)
+            UI.bx, UI.by = UI.clamp(UI.bx, UI.by, 54, 54)
             UI.bubble.Position = UDim2.fromOffset(UI.bx, UI.by)
         end
         UI.target.Position = UDim2.fromOffset(s.X / 2, s.Y - 90)
@@ -541,7 +508,7 @@ do
         UI.win.Visible = v
         if not v and not UI.bx then
             local s = UI.screen()
-            UI.bx, UI.by = s.X - BUB - 8, math.floor(s.Y * 0.35)
+            UI.bx, UI.by = s.X - 54 - 8, math.floor(s.Y * 0.35)
         end
         UI.bubble.Visible = not v
         UI.layout()
@@ -563,11 +530,7 @@ local function onoff(v) return v and "BAT" or "TAT" end
 local function refreshUI()
     local C = UI.C
     local on = STATE.on
-    if IS_MOBILE then
-        U.btn.Text = on and "AI: BAT  -  cham de tat" or "AI: TAT  -  cham de bat"
-    else
-        U.btn.Text = (on and "AI: BAT" or "AI: TAT") .. "   [" .. keyLabel(KEY_BOT) .. "]   bam de " .. (on and "tat" or "bat")
-    end
+    U.btn.Text = (on and "AI: BAT" or "AI: TAT") .. "   [" .. keyLabel(KEY_BOT) .. "]   bam de " .. (on and "tat" or "bat")
     U.btn.BackgroundColor3 = on and C.on or C.red
     local R = U.rows
     R.jump.set(JUMP.on)
@@ -584,7 +547,7 @@ end
 pcall(function()
     StarterGui:SetCore("SendNotification", {
         Title = "AI Auto Play Evade",
-        Text = IS_MOBILE and "Da tai! Bam nut AI trong menu de bat." or ("Da tai! " .. keyLabel(KEY_BOT) .. ": bat/tat AI | " .. keyLabel(KEY_GUI) .. ": an/hien menu"),
+        Text = "Da tai! " .. keyLabel(KEY_BOT) .. ": bat/tat AI | " .. keyLabel(KEY_GUI) .. ": an/hien menu",
         Duration = 6,
     })
 end)
@@ -939,7 +902,7 @@ end
 task.spawn(function()
     while RUNNING do
         pcall(scanBots)
-        task.wait(IS_MOBILE and 0.4 or 0.3)
+        task.wait(0.3)
     end
 end)
 
@@ -977,7 +940,7 @@ end
 
 -- ================= ANTILAG (boc trong do...end) =================
 -- [L] Antilag thuong (AL.full): giam do hoa, van ve hinh.
--- [K] Antilag TOAN DIEN (AL.ultra): tat hat/anh sang/billboard/highlight/am thanh, xoa part khong va cham,
+-- [K] Antilag TOAN DIEN (AL.ultra): TAT HAN render 3D + tat hat/anh sang/billboard/highlight/am thanh,
 --     dung animation nguoi khac, gioi han FPS. Hai che do loai tru nhau (bat cai nay se tat cai kia).
 local setAL, alPump
 do
@@ -1190,7 +1153,7 @@ do
                     if my ~= alScanId or not RUNNING or not (AL.full or AL.ultra) then return end
                     pcall(alProcess, inst, true, doF, doU)
                     n += 1
-                    if n % (IS_MOBILE and 250 or 400) == 0 then task.wait() end
+                    if n % 400 == 0 then task.wait() end
                 end
             end
         end
@@ -1359,7 +1322,7 @@ do
         local n = 0
         for _, o in ipairs(pg:GetDescendants()) do
             n += 1
-            if n % (IS_MOBILE and 300 or 500) == 0 then
+            if n % 500 == 0 then
                 task.wait()
                 if not RUNNING then return end
             end
@@ -1435,13 +1398,6 @@ do
                 local sg = b:FindFirstAncestorWhichIsA("ScreenGui")
                 if not (sg and sg.IgnoreGuiInset) then
                     pos = pos + GuiService:GetGuiInset()
-                end
-                -- dien thoai: gui them su kien cham (touch) truoc, roi click chuot nhu PC
-                if IS_MOBILE then
-                    pcall(function() VIM:SendTouchEvent(1, 0, pos.X, pos.Y) end)
-                    task.wait(0.06)
-                    pcall(function() VIM:SendTouchEvent(1, 2, pos.X, pos.Y) end)
-                    task.wait(0.04)
                 end
                 pcall(function() VIM:SendMouseButtonEvent(pos.X, pos.Y, 0, true, game, 0) end)
                 task.wait(0.06)
@@ -1808,15 +1764,6 @@ local function tapKey(code, hold)
     end)
 end
 
--- du phong cho dien thoai: kich hoat ProximityPrompt truc tiep (khong can phim E)
-local function firePromptNear(prompt)
-    if prompt and fireproximityprompt then
-        pcall(fireproximityprompt, prompt)
-        return true
-    end
-    return false
-end
-
 local function rescueReset(ignoreVictim, ignoreSecs)
     if RESC.victim and ignoreVictim then
         RESC.ignore[RESC.victim] = os.clock() + (ignoreSecs or 20)
@@ -1966,7 +1913,6 @@ do
                     if now - RESC.t1 >= 0.8 then
                         RESC.state, RESC.t1 = "revive", now
                         sendKey(true, KEY_REVIVE)
-                        firePromptNear(revivePrompt(v))
                     end
                 elseif st == "revive" then
                     local nb = NEARBOT
@@ -1986,10 +1932,7 @@ do
                         else
                             RESC.t1 = now
                             task.delay(0.3, function()
-                                if RESC.state == "revive" then
-                                    sendKey(true, KEY_REVIVE)
-                                    pcall(function() firePromptNear(revivePrompt(v)) end)
-                                end
+                                if RESC.state == "revive" then sendKey(true, KEY_REVIVE) end
                             end)
                         end
                     end
@@ -2019,8 +1962,6 @@ local function dumpInfo()
         end
     end
     add("===== EVADE AI DUMP =====")
-    add("mobile=" .. tostring(IS_MOBILE) .. " useMove=" .. tostring(USE_MOVE) .. " VIM=" .. tostring(VIM ~= nil)
-        .. " mousemoverel=" .. tostring(mousemoverel ~= nil) .. " fireproximityprompt=" .. tostring(fireproximityprompt ~= nil))
     dumpInst("LOCAL PLAYER", lp)
     local ch = lp.Character
     if ch then
@@ -2086,7 +2027,7 @@ do
     local HL = {}
     task.spawn(function()
         while RUNNING do
-            task.wait(IS_MOBILE and 0.8 or 0.5)
+            task.wait(0.5)
             pcall(function()
                 local seen = {}
                 if HIGHLIGHT_DOWNED then
@@ -2143,7 +2084,7 @@ do
         local found, n = {}, 0
         for _, d in ipairs(workspace:GetDescendants()) do
             n += 1
-            if n % (IS_MOBILE and 500 or 800) == 0 then
+            if n % 800 == 0 then
                 task.wait()
                 if not RUNNING then return end
             end
@@ -2166,7 +2107,7 @@ do
     task.spawn(function()
         while RUNNING do
             if STATE.on and LADDER_ON then pcall(scanLadders) end
-            task.wait(IS_MOBILE and 12 or 6)
+            task.wait(6)
         end
     end)
 
@@ -2298,7 +2239,6 @@ do
                         local look = flatUnit(root.CFrame.LookVector) or Vector3.new(0, 0, 1)
                         LAD.goal = my + look * 25
                         tapKey(Enum.KeyCode.Space, 0.15)
-                        pcall(function() hum.Jump = true end)
                     end
 
                 elseif st == "exit" then
@@ -2457,24 +2397,19 @@ do
                 RBINFO = r and constraintInfo(r) or ""
             end
 
-            if not VIM and not USE_MOVE then
+            if not VIM then
                 U.diag.Text = "KHONG CO VirtualInputManager: khong nhan W duoc"
-            elseif KEYERR and not USE_MOVE then
+            elseif KEYERR then
                 U.diag.Text = "LOI PHIM: " .. KEYERR:sub(1, 50)
             elseif STEERERR then
                 U.diag.Text = "LOI LAI: " .. STEERERR:sub(1, 52)
             elseif DIAGERR then
                 U.diag.Text = "LOI: " .. DIAGERR:sub(1, 54)
             elseif STATE.on then
-                if USE_MOVE then
-                    U.diag.Text = string.format("move | cam:%s | lech %d | ket %d | thoang %d",
-                        camMode, math.floor(math.deg(aimErr)), STUCK, math.floor(curReach or 0))
-                else
-                    U.diag.Text = string.format("W:%s | cam:%s | lech %d | ket %d | thoang %d%s",
-                        keys.W and "giu" or "nha", camMode, math.floor(math.deg(aimErr)), STUCK,
-                        math.floor(curReach or 0),
-                        RBINFO ~= "" and (" | RB:" .. RBINFO) or "")
-                end
+                U.diag.Text = string.format("W:%s | cam:%s | lech %d | ket %d | thoang %d%s",
+                    keys.W and "giu" or "nha", camMode, math.floor(math.deg(aimErr)), STUCK,
+                    math.floor(curReach or 0),
+                    RBINFO ~= "" and (" | RB:" .. RBINFO) or "")
             else
                 U.diag.Text = ""
             end
@@ -2518,10 +2453,9 @@ do
 end
 
 -- ================= LAI NHAN VAT (LOGIC CHAY CUA BAN GOC) =================
--- PC: W luon duoc giu. Tren dat chi giu W (camera xoay toi huong chay). Tren khong: them A/D de be huong bay.
--- DIEN THOAI (USE_MOVE): camera van xoay nhu ban goc, nhung di chuyen bang Humanoid:Move(huong the gioi)
---   => khong phu thuoc phim ao W/A/D, tren khong cung tu be theo huong chon.
-local STEERERR = nil
+-- W luon duoc giu, nhan vat chay lien tuc.
+--  * TREN DAT: chi giu W, camera xoay toi dau nhan vat chay toi do. KHONG nhan A/D.
+--  * TREN KHONG: nhan them A/D de be huong bay ve huong da chon; huong khop thi tha A/D.
 local function steerStep(dt)
     local _, hum, root = getChar()
     if not RUNNING or not STATE.on or PAUSED or not hum or not root then
@@ -2533,22 +2467,16 @@ local function steerStep(dt)
         return
     end
     if LAD.climb then
-        -- dang leo cau thang: chi tien toi, khong ghi de van toc / camera
-        if USE_MOVE then
-            releaseKeys()
-            hum:Move(flatUnit(root.CFrame.LookVector) or Vector3.new(0, 0, -1), false)
-        else
-            setKey("W", true)
-            setKey("A", false)
-            setKey("D", false)
-            setKey("S", false)
-        end
+        -- dang leo cau thang: chi giu W, khong ghi de van toc / camera
+        setKey("W", true)
+        setKey("A", false)
+        setKey("D", false)
+        setKey("S", false)
         fleeing = false
         return
     end
     if RESC.hold or LAD.hold then
         releaseKeys()
-        if USE_MOVE then hum:Move(Vector3.zero, false) end
         fleeing = false
         return
     end
@@ -2602,12 +2530,9 @@ local function steerStep(dt)
             local d = math.abs(math.atan2(curFlat:Cross(lastSetLook).Y, curFlat:Dot(lastSetLook)))
             if d > 0.08 then badFrames += 1 else badFrames = math.max(0, badFrames - 1) end
             if badFrames >= 8 then
-                -- chi chuyen sang che do mouse neu executor CO mousemoverel (dien thoai thuong khong co)
-                if mousemoverel then
-                    camMode = "mouse"
-                    lastSetLook = nil
-                end
+                camMode = "mouse"
                 badFrames = 0
+                lastSetLook = nil
             end
         end
         local nl = CFrame.Angles(0, step, 0):VectorToWorldSpace(curFlat)
@@ -2632,12 +2557,11 @@ local function steerStep(dt)
         if mmr then
             pcall(mmr, dx, dy)
         else
-            camMode = "cam"
             setStatus("Executor khong co mousemoverel")
         end
     end
 
-    if VIM and not USE_MOVE then
+    if VIM then
         setKey("W", true)   -- luon giu W
         setKey("S", false)
         -- gui lai W moi 0.5s phong khi game nha phim
@@ -2667,8 +2591,6 @@ local function steerStep(dt)
             setKey("A", false)
         end
     else
-        -- dien thoai / khong co VIM: di chuyen thang theo huong the gioi (goi o RenderStep Last nen ghi de duoc joystick)
-        releaseKeys()
         hum:Move(dir, false)
     end
 
@@ -2771,7 +2693,7 @@ do
     R.ultra.btn.Activated:Connect(function() setAL("ultra", not AL.ultra) end)
 end
 
--- ================= PHIM TAT (PC) =================
+-- ================= PHIM TAT =================
 track(UserInputService.InputBegan:Connect(function(input)
     if UserInputService:GetFocusedTextBox() then return end
     local k = input.KeyCode
@@ -2803,8 +2725,6 @@ end))
 -- ================= KEO CUA SO / NUT NOI (gioi han trong man hinh) + KEO VAO VONG DO DE XOA SCRIPT =================
 do
     local drag = nil
-    local BUB = UI.BUB or 54
-    local MOVE_THRESHOLD = IS_MOBILE and 12 or 6     -- ngon tay rung nhieu hon chuot
     local function isPress(i)
         return i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch
     end
@@ -2826,7 +2746,7 @@ do
         if not drag then return end
         if i.UserInputType ~= Enum.UserInputType.MouseMovement and i ~= drag.input then return end
         local dx, dy = i.Position.X - drag.sx, i.Position.Y - drag.sy
-        if not drag.moved and (math.abs(dx) + math.abs(dy)) > MOVE_THRESHOLD then
+        if not drag.moved and (math.abs(dx) + math.abs(dy)) > 6 then
             drag.moved = true
             if drag.kind == "bubble" then UI.target.Visible = true end
         end
@@ -2836,13 +2756,13 @@ do
                 UI.layout()   -- layout tu gioi han trong man hinh
             end
         elseif drag.moved then
-            local bx, by = UI.clamp(drag.ox + dx, drag.oy + dy, BUB, BUB)
+            local bx, by = UI.clamp(drag.ox + dx, drag.oy + dy, 54, 54)
             local s = UI.screen()
             local tx, ty = s.X / 2, s.Y - 90
-            local ddx, ddy = bx + BUB / 2 - tx, by + BUB / 2 - ty
+            local ddx, ddy = bx + 27 - tx, by + 27 - ty
             drag.over = (ddx * ddx + ddy * ddy) < 80 * 80
             if drag.over then
-                bx, by = tx - BUB / 2, ty - BUB / 2     -- hut vao vong do
+                bx, by = tx - 27, ty - 27     -- hut vao vong do
                 UI.target.Size = UDim2.fromOffset(78, 78)
             else
                 UI.target.Size = UDim2.fromOffset(64, 64)
@@ -2884,10 +2804,6 @@ killSelf = function()
     forceRelease()
     pcall(rescueReset, false)
     pcall(ladReset)
-    pcall(function()
-        local _, hum, root = getChar()
-        if hum then hum:Move(Vector3.zero, false) end
-    end)
     pcall(function() HBFOLDER:Destroy() end)
     pcall(function() gui:Destroy() end)
     if env.EvadeAutoPlayStop == killSelf then env.EvadeAutoPlayStop = nil end
@@ -2906,8 +2822,6 @@ end)
 
 refreshUI()
 UI.setOpen(true)
-print("[EvadeAIAutoPlay] Da tai xong (ban hop #" .. MYGEN .. ") | thiet bi: " .. (IS_MOBILE and "DIEN THOAI" or "PC")
-    .. " | di chuyen: " .. (USE_MOVE and "Humanoid:Move" or "phim ao W/A/D") .. ". "
-    .. (IS_MOBILE and "Bam nut AI trong menu de bat." or
-        (keyLabel(KEY_BOT) .. ": bat/tat AI | " .. keyLabel(KEY_GUI) .. ": an/hien menu | "
-            .. keyLabel(KEY_AL_ULTRA) .. ": antilag toan dien")))
+print("[EvadeAIAutoPlay] Da tai xong (ban hop #" .. MYGEN .. "). "
+    .. keyLabel(KEY_BOT) .. ": bat/tat AI | " .. keyLabel(KEY_GUI) .. ": an/hien menu | "
+    .. keyLabel(KEY_AL_ULTRA) .. ": antilag toan dien")
